@@ -205,6 +205,27 @@ describe('land refuses', () => {
     refuses(w, [`Beetle, reviewer ${numbers[0]}, has no answer that counts (no answer yet).`, 'send each brief to a new agent']);
   });
 
+  /** A review whose only saved answer is a refused file that names no reviewer. */
+  function nameless() {
+    const w = world();
+    const head = change(w);
+    const { id, numbers } = review(w, 'HEAD');
+    writeFileSync(join(w.repo, '.git', 'clud-bug', `${numbers[0]}.refused.json`), '{"report": null}');
+    return { w, head, id, number: numbers[0] };
+  }
+
+  test('a saved file with no number, naming the reviewer all the same', () => {
+    const { w, head, number } = nameless();
+    refuses(w, [`Beetle, reviewer ${number}, has no answer that counts (`, `Next: clud-bug review ${head}\n`]);
+  });
+
+  test('a second look after a saved file with no number, naming the reviewer all the same', () => {
+    const { w, id, number } = nameless();
+    const r = run(w, 'review', change(w, { 'b.txt': 'more\n' }), '--after', id);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${id} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: `);
+  });
+
   test('a part that was not checked', () => {
     const w = world();
     change(w);
