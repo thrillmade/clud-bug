@@ -19,11 +19,21 @@ export interface Settings {
 export const REPAIRS = (lands: string) =>
   `the settings file on ${lands} can't be read. This change repairs it, so it is judged by the settings in the change.`;
 
+/** Git didn't finish, so it gave no answer: not a yes and not a no. */
+export class GitStopped extends Error {}
+
 export function git(repo: string, args: string[], input?: string) {
   const env = { ...process.env };
   for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_EXTERNAL_DIFF', 'GIT_DIFF_OPTS']) delete env[k];
   env['GIT_NO_REPLACE_OBJECTS'] = '1';
-  const r = spawnSync('git', ['-C', repo, ...args], { env, input, timeout: 20_000, maxBuffer: 1 << 28 });
+  // A fetch waits on the network. The rest are local, and the hook that runs them has 30 seconds in all.
+  const seconds = args[0] === 'fetch' ? 300 : 20;
+  const r = spawnSync('git', ['-C', repo, ...args], { env, input, timeout: seconds * 1000, maxBuffer: 1 << 28 });
+  const late = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+  if (late || r.status === null) {
+    const why = late ? `was stopped after ${seconds} seconds` : r.signal && !r.error ? `was stopped by ${r.signal}` : `could not run: ${r.error?.message}`;
+    throw new GitStopped(`git ${args.join(' ')} ${why}`);
+  }
   return { ok: r.status === 0, out: r.stdout?.toString('utf8') ?? '', raw: r.stdout, err: r.stderr?.toString('utf8').trim() ?? '' };
 }
 
@@ -87,6 +97,27 @@ export function namedBesideDev(repo: string, commit: string): string | undefined
   return naming(repo, commit, all, settingsFiles(repo, [...all.values()])).find((n) => !['dev', 'main', 'master'].includes(n));
 }
 
+/** Whether some branch is a landing branch already, or has a file that can't be read and may make it one. */
+function hasLanding(all: Map<string, string>, texts: (string | null)[]): boolean {
+  return [...all.keys()].some((name, i) => {
+    const file = parse(texts[i]);
+    if (!file) return texts[i] != null;
+    return file['lands'] === name || (name === 'dev' && file['lands'] === undefined && !!file['since']);
+  });
+}
+
+/**
+ * The settings for the change that switches on a repository's first landing branch, when that isn't
+ * `dev`: nothing on the branch names it yet. It counts as not switched on, so it takes 2 reviewers.
+ * Null for every other change, and always where there is a landing branch already.
+ */
+function switchingOn(repo: string, all: Map<string, string>, texts: (string | null)[], commit: string, branch: unknown): Settings | null {
+  if (typeof branch !== 'string' || ['dev', 'main', 'master'].includes(branch)) return null;
+  const ref = all.get(branch);
+  if (!ref || hasLanding(all, texts) || parse(changedFile(repo, ref, commit))?.['lands'] !== branch) return null;
+  return { lands: branch, ref, since: null, risky: {} };
+}
+
 /** The settings file as `commit` changes it from where it left `ref`, or null: a copy it never touched mends nothing. */
 function changedFile(repo: string, ref: string | undefined, commit: string): string | null {
   const base = ref ? git(repo, ['merge-base', ref, commit]).out.trim() : '';
@@ -120,6 +151,11 @@ export function readSettings(repo: string, commit: string): Settings {
   const refused = named.find((n) => n === 'main' || n === 'master');
   if (refused) throw new Error(`the settings on ${refused} name it as the landing branch; main and master are refused`);
   if (named.length > 1) throw new Error(`more than one branch names itself as the landing branch: ${named.join(', ')}`);
+
+  if (!named.length) {
+    const first = switchingOn(repo, all, texts, commit, parse(settingsFiles(repo, [commit])[0])?.['lands']);
+    if (first) return first;
+  }
 
   const lands = named[0] ?? 'dev';
   const ref = all.get(lands);
@@ -159,7 +195,12 @@ export function settingsOf(repo: string, branch: string, commit?: string): Setti
   const [text] = settingsFiles(repo, [ref]);
   const mine = commit ? changedFile(repo, ref, commit) : null;
   const mends = text != null && !parse(text) && parse(mine)?.['lands'] === branch;
-  if (branch !== 'dev' && parse(text)?.['lands'] !== branch && !mends) throw new Error(`its settings don't name it`);
+  if (branch !== 'dev' && parse(text)?.['lands'] !== branch && !mends) {
+    const all = branches(repo);
+    const first = commit ? switchingOn(repo, all, settingsFiles(repo, [...all.values()]), commit, branch) : null;
+    if (first) return first;
+    throw new Error(`its settings don't name it`);
+  }
   return mended(branch, ref, text, mine);
 }
 

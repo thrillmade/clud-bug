@@ -18,9 +18,14 @@ Its 2 reviewers have names: Beetle reviews every change, and Wasp joins on risky
 - The bundled skills, the review fixtures, and the benchmark.
 - The library exports (`clud-bug` and `clud-bug/core`) and the `zod` dependency.
 
-**If you used 0.6.34:** before you run `clud-bug init`, delete `.github/workflows/clud-bug-review.yml`. It pins its own version, but `init` drops the settings it reads. Delete `clud-bug-audit.yml` and `clud-bug-self-update.yml` too. They use the newest version and will fail.
+### Upgrading from an older version
 
-**If you used a 0.7 preview:** delete every `.github/workflows/clud-bug-*.yml`, its git `pre-push` hook, and its commit hook in `.claude/settings.json` first. The `pre-push` hook blocks every push once `init` drops `tests` from the settings.
+Do these in this order:
+
+1. If `clud-bug-review`, or any other check from a clud-bug workflow, is required on a branch, take the requirement off first, in branch protection or the ruleset. Once the workflow is deleted that check never reports, and every pull request waits on it, the upgrade's own included.
+2. **From a 0.7 preview:** delete its git `pre-push` hook in every clone, and its commit hook in `.claude/settings.json`. The `pre-push` hook blocks every push once `init` drops `tests` from the settings.
+3. Delete every `.github/workflows/clud-bug-*.yml`. From 0.6.34, `clud-bug-review.yml` reads settings that `init` drops, and `clud-bug-audit.yml` and `clud-bug-self-update.yml` use the newest version and will fail. Scheduled ones run from the default branch, so they go on failing until the deletion reaches it.
+4. Then follow [the first run](README.md#a-first-run), which runs `clud-bug init`.
 
 ## Not released: work on the old version after 0.7.0-rc.27
 - **A review pass now resolves to a roster entry, not a reviewer tier (#268, SPEC §2.4).** New `readRoster(repoRoot)` (`src/core/roster.ts`) parses every `.claude/agents/*.md` frontmatter into `{ name, description, model?, tools?, color?, trigger?, file }`; a malformed entry (missing `name`/`description`, unparseable YAML, a `tier` field, or a `name` that doesn't match its filename) is reported in a `problems` list naming the file and the reason — never silently dropped, and no entry's body is ever read past its frontmatter or sent anywhere. `resolveReviewPasses` (`src/core/review-plan.ts`) matches a resolved pass's role to a roster entry by exact `name`; a match's `model` is what actually dispatches the pass when the entry pins one — `model` is optional, so a model-less match still surfaces (`rosterFile` is set either way) but leaves the pass on its fallback model. The `reviewPasses.roles` config field and its beetle/wasp/mantis tiers are the pre-roster mechanism this replaces — **deprecated**, kept only as the fallback for a role the roster doesn't cover, slated for removal once the catalog ships rosters (agent-skills#180). `clud-bug review-prompt` prints which roster file each pass resolved to ("roster: `.claude/agents/<name>.md`") and prints a malformed roster file as a warning on stderr, never a crash. The baseline pass is unaffected — nothing here touches pass `count`, only which model runs it.
@@ -1154,7 +1159,7 @@ emit. Root cause: file count is a crude proxy; pre-flight can't predict
 review complexity without lines + edit type + file class. This ships
 Phase 1 of the long-term Smart Budget System architecture (full
 7-layer design in
-`/Users/ludlow/.claude/plans/ok-here-is-recent-distributed-chipmunk.md`
+a local plan file
 §5.5; remaining 5 layers ship in v0.6.26 / v0.6.27 / v0.6.28 / v0.7.0).
 
 **Layer 1 — Smart pre-flight estimation** (paths-check, all 3 templates):

@@ -11,8 +11,9 @@ name: npm publish
 # -----
 #   publish (default)
 #     Triggered by a `v*` tag push, or workflow_dispatch with a tag input.
-#     Checks out that tag, stops unless it is `v` + the version in
-#     package.json, then builds, tests, and publishes with --provenance.
+#     Checks out that tag, stops unless its commit is on main and the tag
+#     is `v` + the version in package.json, then builds, tests, and
+#     publishes with --provenance.
 #     The package holds what `npm pack --dry-run` lists at that tag.
 #
 #   promote-tag
@@ -101,6 +102,15 @@ jobs:
         with:
           # Always a tag: a branch of the same name is never picked up.
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          # All of history, main's included, for the check that the tag is on it.
+          fetch-depth: 0
+
+      - name: Check the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::the tagged commit is not on main. Merge the release into main, then tag the commit on main. Not publishing."
+            exit 1
+          fi
 
       - name: Check the tag names this version
         env:

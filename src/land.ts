@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { type Finding, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
-import { filesIn, git, gitOut, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
+import { filesIn, git, gitOut, GitStopped, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
 
 interface Check {
   name?: string;
@@ -272,6 +272,8 @@ export function land(argv: string[]): void {
     v = verdict(repo, base, head, settings, owner, rerun);
     refusals.push(...v.refusals);
   } catch (e) {
+    // Git stopping says nothing about the branch.
+    if (e instanceof GitStopped) throw e;
     refusals.push({
       what: `it goes into ${branch}, which can't be landed into (${(e as Error).message})`,
       next: `gh pr edit ${number} --base ${lands()}`,
@@ -303,7 +305,11 @@ export function land(argv: string[]): void {
   console.log(`Merged pull request ${number} into ${branch} as ${merged}.`);
   if (v.chain) {
     // The landed commit is GitHub's; bring it here before noting it. A failure shows up in the note.
-    git(repo, ['fetch', '--quiet', 'origin']);
+    try {
+      git(repo, ['fetch', '--quiet', 'origin']);
+    } catch (e) {
+      console.error(`clud-bug: ${(e as Error).message}`);
+    }
     note(v.chain, merged, v.letThrough);
   } else console.log('It changes no files, so it needed no review.');
   const rest = [...new Map(v.open.filter((f) => !f.blocks).map((f) => [JSON.stringify(f), f])).values()];

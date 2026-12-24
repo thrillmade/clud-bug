@@ -22,7 +22,7 @@ usage:
       List the commits that landed with no record.
   clud-bug init [--lands <branch>]
       Write the settings file.`;
-const DOCS = 'https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md';
+const UPGRADING = 'https://github.com/thrillmade/clud-bug/blob/main/CHANGELOG.md#upgrading-from-an-older-version';
 // Commands and flags of the versions before 2.0, so that each gets an answer and not a parse error.
 const GONE = new Set(['add', 'audit', 'build-bundle', 'config', 'configure-github', 'edit-workflow', 'eval', 'list', 'post-check-run', 'post-inline-threads', 'refresh', 'remove', 'render', 'resolve-threads', 'review-done', 'review-prompt', 'select-review-event', 'update', 'update-skill-usage', 'usage', '--spec-version']);
 const GONE_FLAGS = new Map([
@@ -183,7 +183,7 @@ async function main([command, ...rest]: string[]): Promise<void> {
   }
   const gone = command !== undefined && (GONE.has(command) ? command
     : rest.map((a) => a.split('=')[0]!).find((a) => GONE_FLAGS.get(command)?.includes(a)));
-  if (gone) throw new Error(`"${gone === command ? command : `${command} ${gone}`}" is gone as of 2.0. See ${DOCS}`);
+  if (gone) throw new Error(`"${gone === command ? command : `${command} ${gone}`}" is gone as of 2.0. See ${UPGRADING}`);
   if (command === undefined || command === 'help' || [command, ...rest].some((a) => a === '--help' || a === '-h')) {
     console.log(USAGE);
     return;
