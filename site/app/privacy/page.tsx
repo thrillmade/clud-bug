@@ -5,7 +5,7 @@ const ISSUES_URL = 'https://github.com/thrillmade/clud-bug/issues';
 export const metadata: Metadata = {
   title: 'Privacy & data handling — clud-bug',
   description:
-    'What the clud-bug GitHub App reads, what it sends to Anthropic, what we retain, and how to delete it. Cost-plus on data too: we keep as little as the job needs.',
+    'What the clud-bug GitHub App reads, what it sends to Anthropic, what we retain, and how to delete it. We keep as little as the job needs.',
   alternates: { canonical: '/privacy' },
 };
 
@@ -21,7 +21,7 @@ export default function Privacy() {
           and your per-install configuration.
         </p>
         <p>
-          <strong>Last updated: June 2026.</strong> This describes the
+          <strong>Last updated: December 2026.</strong> This describes the
           data handling of the hosted <code>clud-bug[bot]</code> GitHub App.
         </p>
 

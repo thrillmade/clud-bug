@@ -65,7 +65,7 @@ export default function Home() {
       <section className="step">
         <div className="note">
           <h2>Refuse</h2>
-          <p>Both reviewers found the same problem, so the change doesn&rsquo;t land.</p>
+          <p>1 blocking finding is enough to refuse a change. Here, each reviewer found the same problem.</p>
         </div>
         <div className="plate">
           <pre className="run">
@@ -116,7 +116,15 @@ export default function Home() {
           <pre className="run">
             <kbd>clud-bug land retry-refunds</kbd>
             <samp>
-              <b>Merged pull request 12 into dev</b> as 17bc5d1&hellip;
+              <span>
+                <b>Merged pull request 12 into dev</b> as 17bc5d1&hellip;
+              </span>
+              <span>File these:</span>
+              <span className="finding">
+                <Beetle className="mark" role="img" aria-label="Found by Beetle" />
+                - src/refund.js:6 If the provider saves failed results against a key, an order whose first refund request
+                was rejected gets the same rejection on every later refund() call, &hellip;
+              </span>
             </samp>
           </pre>
         </div>
