@@ -6,8 +6,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, test } from 'vitest';
+import { afterAll, describe, expect, test, vi } from 'vitest';
 import { readReview } from '../dist/record.js';
+
+// Each test starts many processes, and the machine may be busy.
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
 
 const MAIN = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const SETTINGS = '.claude/skills/.clud-bug.json';
@@ -68,8 +71,8 @@ function event(cwd, entries, last, more = {}) {
   writeFileSync(path, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
   return JSON.stringify({ hook_event_name: 'SubagentStop', cwd, agent_id: 'agent1', agent_type: 'reviewer', agent_transcript_path: path, last_assistant_message: last, ...more });
 }
-function hook(input) {
-  const r = spawnSync('node', [MAIN, 'hook', 'agent-finished'], { input, encoding: 'utf8' });
+function hook(input, env = {}) {
+  const r = spawnSync('node', [MAIN, 'hook', 'agent-finished'], { input, encoding: 'utf8', env: { ...process.env, ...env } });
   // Silent and 0, whatever it was given.
   expect([r.status, r.stdout, r.stderr]).toEqual([0, '', '']);
 }
@@ -94,7 +97,8 @@ describe('the brief', () => {
     expect(numbers[0]).toMatch(/^cb-[0-9a-f]{6}-1$/);
     expect(briefs[0].split('\n')[0]).toBe(`[clud-bug review ${numbers[0]}] repository: ${repo}`);
     expect(briefs[0]).toContain(`Commit: ${head}\nStart: ${dev} (merge base with dev)`);
-    expect(briefs[0]).toContain(`Diff: git -C '${repo}' diff --no-renames ${dev} ${head}\nFiles:\n- b.txt\n`);
+    expect(briefs[0]).toContain(`Diff: git -C '${repo}' `);
+    expect(briefs[0]).toContain(` ${dev} ${head}\nFiles:\n- b.txt\n`);
     expect(briefs[0]).toContain('Look for: anything that could break, whether the docs still match the code');
     expect(briefs[0]).toContain(`"review": "${numbers[0]}"`);
     expect(briefs[0]).not.toMatch(/"reason"|"earlier"|say why/);
@@ -260,7 +264,7 @@ function open(...args) {
 describe('saving an answer', () => {
   test('records the agent, its role and model, what it was asked, and works out the result', () => {
     const { repo, brief, number } = open();
-    finish(repo, brief, clean(number, { result: 'clean', findings: [bug] }));
+    finish(repo, brief, clean(number, { findings: [bug] }));
     expect(readReview(repo, idOf(number))).toMatchObject({
       result: 'findings', findings: [bug],
       reviewers: [{ number, agent: 'agent1', role: 'reviewer', model: 'model-x', asked: brief, result: 'findings' }],
@@ -575,4 +579,181 @@ describe('a second look', () => {
     git(repo, 'reset', '-q', '--hard', `${head}~1`);
     expect(run(repo, 'review', commit(repo, { 'c.txt': 'x\n' }), '--after', number).stderr).toMatch(/doesn't build on/);
   });
+});
+
+const use = (name, input) => did({ type: 'tool_use', name, input });
+const bash = (command) => use('Bash', { command });
+
+describe('an agent that wrote any of the change', () => {
+  /** agent1 reviews, the chat says `message`, it uses `tools`, then gets the second look. */
+  function between(tools, { message = 'Fix it.', during = [], setUp } = {}) {
+    const first = open();
+    finish(first.repo, first.brief, clean(first.number, { findings: [bug] }));
+    const fix = commit(first.repo, { 'a.txt': 'fixed\n' });
+    const second = review(first.repo, fix, '--after', first.number);
+    const n = second.numbers[0];
+    const outside = temp();
+    setUp?.(first.repo, outside);
+    const at = (e) => JSON.parse(JSON.stringify(e).replaceAll('$REPO', first.repo).replaceAll('$OUT', outside));
+    const entries = [said(first.brief), ...during.map(at), handback(clean(first.number, { findings: [bug] })), later(message), ...tools.map(at),
+      later(second.briefs[0]), handback(clean(n, { earlier: [{ n: 1, status: 'fixed', why: '' }] }))];
+    hook(event(first.repo, entries.map((e) => ({ cwd: first.repo, ...e })), 'Done.'));
+    return { repo: first.repo, number: n, first };
+  }
+
+  test.each([
+    ['edits a file', [use('Edit', { file_path: '$REPO/a.txt' })]],
+    ['writes a file by a relative name', [use('Write', { file_path: 'a.txt' })]],
+    ['writes even a scratch file', [use('Write', { file_path: '$OUT/n.txt' })]],
+    ['runs a shell command, even one that only reads', [bash('git log --oneline')]],
+    ['hands the work to another agent', [use('Agent', { prompt: 'fix it' })]],
+  ])('cannot take the second look when, between reviews, it %s', (_, tools) => {
+    const { repo, number } = between(tools);
+    expect(saved(repo, `${number}.refused.json`).refused).toMatch(/wrote in the repository/);
+  });
+
+  test.each([['Edit'], ['Write'], ['MultiEdit'], ['NotebookEdit']])('cannot when it used %s in the repository during its first review', (tool) => {
+    const { repo, number } = between([], { during: [use(tool, { [tool === 'NotebookEdit' ? 'notebook_path' : 'file_path']: '$REPO/a.txt' })] });
+    expect(saved(repo, `${number}.refused.json`).refused).toMatch(/wrote in the repository/);
+  });
+
+  test('cannot when it edited a worktree of the repository that is not under a temporary folder', () => {
+    const { repo, number } = between([], {
+      during: [use('Edit', { file_path: '/nonexistent-small/wt/a.txt' })],
+      setUp: (repo) => {
+        const meta = join(repo, '.git', 'worktrees', 'wt');
+        mkdirSync(meta, { recursive: true });
+        writeFileSync(join(meta, 'gitdir'), '/nonexistent-small/wt/.git\n');
+        writeFileSync(join(meta, 'commondir'), '../..\n');
+        writeFileSync(join(meta, 'HEAD'), `${git(repo, 'rev-parse', 'HEAD')}\n`);
+      },
+    });
+    expect(saved(repo, `${number}.refused.json`).refused).toMatch(/wrote in the repository/);
+  });
+
+  test.each([
+    ['only reads between reviews', { tools: [use('Read', { file_path: '$REPO/a.txt' }), use('Grep', { pattern: 'x' }), use('Glob', { pattern: '*' })] }],
+    ['runs any shell command during a review', { during: [bash('npm test 2>&1 | tail -5'), bash("sed -i '' s/a/b/ a.txt && git commit -am x"), bash("python3 - <<'X'\nopen('a.txt','w').write('b')\nX")] }],
+    ['edits a copy outside the repository', { during: [use('Edit', { file_path: '$OUT/a.txt' })] }],
+    ['edits a worktree under a temporary folder', { during: [use('Edit', { file_path: '$OUT/tree/a.txt' })], setUp: (repo, outside) => git(repo, 'worktree', 'add', '-q', '--detach', join(outside, 'tree')) }],
+  ])('still counts when it %s', (_, { tools = [], ...more }) => {
+    const { repo, number } = between(tools, more);
+    expect(readReview(repo, number).result).toBe('clean');
+  });
+
+  test('has everything the chat said to it saved, from the earlier brief on', () => {
+    const { repo, number, first } = between([], { message: 'What did you mean?' });
+    const { asked } = saved(repo, `${number}.answer.json`);
+    expect(asked).toContain(first.brief);
+    expect(asked).toContain('What did you mean?');
+  });
+});
+
+describe('after the first round of reviews', () => {
+  test('--after a review that already has a second look names that one', () => {
+    const { repo, brief, number } = open();
+    finish(repo, brief, clean(number, { findings: [bug] }));
+    const second = review(repo, commit(repo, { 'a.txt': 'fixed\n' }), '--after', number);
+    const r = run(repo, 'review', commit(repo, { 'a.txt': 'again\n' }), '--after', number);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${idOf(number)} already has a second look, ${idOf(second.numbers[0])}`);
+  });
+
+  test('2 answer blocks that differ cannot be read, and 2 equal ones can', () => {
+    const a = open();
+    finish(a.repo, a.brief, `${clean(a.number, { findings: [bug] })}\n\nOn reflection:\n\n${clean(a.number)}`);
+    expect(saved(a.repo, `${a.number}.refused.json`).refused).toMatch(/more than one answer block/);
+    const b = open();
+    finish(b.repo, b.brief, `${clean(b.number)}\n\nAgain:\n\n${clean(b.number)}`);
+    expect(readReview(b.repo, b.number).result).toBe('clean');
+  });
+
+  test.each([
+    ['whole', (brief) => brief],
+    ['as its first line', (brief) => brief.split('\n')[0]],
+  ])('an agent sent the brief again, %s, after an unreadable answer is not at work on something else', (_, again) => {
+    const { repo, brief, number } = open();
+    const first = [said(brief), handback('cut off')];
+    hook(event(repo, first, 'cut off'));
+    hook(event(repo, [...first, later(again(brief)), handback(clean(number))], 'Done.'));
+    expect(readReview(repo, number).result).toBe('clean');
+  });
+
+  test('an unknown key is refused by name, at any depth', () => {
+    for (const [more, key] of [[{ result: 'clean' }, 'result'], [{ blocking: [bug] }, 'blocking'], [{ findings: [{ ...bug, severity: 'high' }] }, 'severity']]) {
+      const { repo, brief, number } = open();
+      finish(repo, brief, clean(number, more));
+      expect(saved(repo, `${number}.refused.json`).refused).toContain(`it has a key we don't know: "${key}"`);
+    }
+  });
+});
+
+describe('a brief whose folder is gone', () => {
+  test('is found through the folder the agent finished in', () => {
+    const { repo } = repoWith();
+    const head = commit(repo, { 'b.txt': 'two\n' });
+    const tree = join(temp(), 'tree');
+    git(repo, 'worktree', 'add', '-q', '--detach', tree);
+    const { briefs, numbers } = review(tree, head);
+    git(repo, 'worktree', 'remove', tree);
+    finish(repo, briefs[0], clean(numbers[0]));
+    expect(readReview(repo, numbers[0]).result).toBe('clean');
+  });
+
+  test('leaves a line in the home folder when neither leads anywhere, and review shows it', () => {
+    const { repo, head, brief, number } = open();
+    const home = temp();
+    const gone = brief.replace(repo, join(temp(), 'gone'));
+    hook(event(temp(), [said(gone), did()], clean(number)), { HOME: home });
+    expect(readFileSync(join(home, '.clud-bug', 'problems.log'), 'utf8')).toContain(`an answer for ${number} was not saved`);
+    const r = spawnSync('node', [MAIN, 'review', head], { cwd: repo, encoding: 'utf8', env: { ...process.env, HOME: home } });
+    expect(r.stderr).toContain(`an answer for ${number} was not saved`);
+  });
+});
+
+test('a line that cannot be logged does not cost a good answer', () => {
+  const { repo, brief, number } = open();
+  mkdirSync(join(folder(repo), 'problems.log'));
+  hook(event(repo, [said(`${brief}\n\nAlso see clud-bug review cb-abcdef-1.`), did()], clean(number)));
+  expect(readReview(repo, number).result).toBe('clean');
+});
+
+test('a landing branch whose settings cannot be read stops review by name', () => {
+  const { repo } = repoWith({});
+  git(repo, 'checkout', '-qb', 'join', 'dev');
+  commit(repo, { [SETTINGS]: '{ nope' });
+  git(repo, 'checkout', '-q', 'feat');
+  const head = commit(repo, { 'b.txt': 'x\n' });
+  const r = run(repo, 'review', head);
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain(`can't read ${SETTINGS} on join`);
+  git(repo, 'checkout', '-qb', 'next', 'dev');
+  commit(repo, { [SETTINGS]: JSON.stringify({ lands: 'next', since: 'abc' }) });
+  expect(review(repo, head).briefs[0]).toContain('merge base with next');
+});
+
+test('personal git settings cannot hide a change from the files or the diff', () => {
+  const { repo, dev } = repoWith();
+  git(repo, 'update-index', '--add', '--cacheinfo', `160000,${dev},vendor`);
+  git(repo, 'commit', '-qm', 'add a submodule');
+  writeFileSync(join(repo, 'a.txt'), 'changed\n');
+  git(repo, 'add', 'a.txt');
+  git(repo, 'commit', '-qm', 'change');
+  for (const [key, value] of [['diff.ignoreSubmodules', 'all'], ['diff.external', 'false'], ['diff.noprefix', 'true'], ['color.diff', 'always'], ['diff.context', '0']]) {
+    git(repo, 'config', key, value);
+  }
+  git(repo, 'replace', git(repo, 'rev-parse', 'HEAD:a.txt'), git(repo, 'rev-parse', 'dev:a.txt'));
+  const { briefs } = review(repo, git(repo, 'rev-parse', 'HEAD'));
+  expect(briefs[0]).toContain('- a.txt\n- vendor\n');
+  const diff = spawnSync('sh', ['-c', /^Diff: (.*)$/m.exec(briefs[0])[1]], { encoding: 'utf8' });
+  expect(diff.stderr).toBe('');
+  expect(diff.stdout).toContain('+++ b/vendor');
+  expect(diff.stdout).toContain('-one\n+changed');
+  expect(diff.stdout).not.toContain('\u001b');
+});
+
+test.each(['db', 'db/'])('a risky folder written "%s" covers everything under it', (folderName) => {
+  const { repo } = repoWith({ [SETTINGS]: on({ risky: { [folderName]: 'saved data' } }) });
+  const { briefs } = review(repo, commit(repo, { 'db/x/1.sql': 'x\n' }));
+  expect(briefs[1]).toContain('only this risk: saved data.');
 });

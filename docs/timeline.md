@@ -13,9 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12
+## 2026-12 (3 decisions)
 
-- **2026-12-23** — clud-bug says what to review and saves the answer, and does no reviewing of its own *(feat/review-record)* — [decisions-branches/feat__review-record.md](decisions-branches/feat__review-record.md)
+- **2026-12-24** — Merges to the landing branch go through clud-bug land, and a hook refuses the other ways in *(feat/review-record)* — [decisions-branches/feat__review-record.md](decisions-branches/feat__review-record.md)
+- *... 1 more decision ...*
 - **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
 ## 2026-09 (18 decisions)

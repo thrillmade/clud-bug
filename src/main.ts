@@ -1,13 +1,20 @@
 #!/usr/bin/env node
-// clud-bug: print the briefs for a review, and save what the reviewers answer. See docs/review-record.md.
+// clud-bug: check that work was reviewed before it lands. See docs/review-record.md.
 
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { check, init } from './admin.js';
+import { beforeCommand } from './guard.js';
 import { agentFinished } from './hook.js';
-import { type Brief, type Finding, marker, problems, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
-import { filesIn, git, gitOut, namedRisks, needsReason, readSettings } from './repo.js';
+import { land } from './land.js';
+import { type Brief, type Finding, listReviews, marker, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
+import { diffArgs, filesIn, git, gitOut, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
-const USAGE = 'usage: clud-bug review <commit> [--second "<the risk>"] [--after <review number>]';
+const USAGE = `usage:
+  clud-bug review <commit> [--second "<the risk>"] [--after <review number>]
+  clud-bug land <pull request number or branch> [--merge] [--owner "<their words>"] [--subject "<text>"] [--body-file <file>]
+  clud-bug check
+  clud-bug init [--lands <branch>]`;
 const FIRST = 'anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true.';
 const USUAL = ['money', 'sign-in', 'permissions', 'saved data', 'client files', 'a release', 'private material made public', 'a change to the checks'];
 
@@ -31,7 +38,7 @@ function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFo
     '',
     `Commit: ${b.commit}`,
     `Start: ${b.start} (${startIs})`,
-    `Diff: git -C ${quote(repo)} diff --no-renames ${b.start} ${b.commit}`,
+    `Diff: git -C ${quote(repo)} ${diffArgs(b.start, b.commit).join(' ')}`,
     'Files:',
     ...b.files.map((f) => `- ${/[\x00-\x1f]/.test(f) ? JSON.stringify(f) : f}`),
     '',
@@ -55,9 +62,7 @@ function review(argv: string[]): void {
   const [name, extra] = positionals;
   if (!name || extra) throw new Error(USAGE);
 
-  const top = git(process.cwd(), ['rev-parse', '--show-toplevel']);
-  if (!top.ok) throw new Error('not in a git repository');
-  const repo = top.out.replace(/\n$/, '');
+  const repo = topLevel();
   const commit = gitOut(repo, ['rev-parse', '--verify', '--end-of-options', `${name}^{commit}`]);
   const settings = readSettings(repo, commit);
 
@@ -66,10 +71,16 @@ function review(argv: string[]): void {
   let startIs: string;
   let earlier: Finding[] = [];
   let covered: string[] = [];
+  // The newest answer about the reason in the looks before this one, and where the whole change starts.
+  let said: Reason | null = null;
+  let changeStart: string | null = null;
   if (after) {
     if (values.second !== undefined) throw new Error('a second look takes no --second');
     const before = readReview(repo, after);
     if (!before) throw new Error(`there is no review ${after} here`);
+    // A second look beside another would leave behind what the first one found.
+    const next = listReviews(repo).find((r) => r.after === after)?.review;
+    if (next) throw new Error(`${after} already has a second look, ${next}. Take the next one after that: --after ${next}`);
     if (before.result === 'not reviewed') {
       const why = before.reviewers.flatMap((r) =>
         r.result === 'not reviewed' ? [`${r.number}: ${r.refused ?? `not checked: ${r.answer?.not_checked.join(', ')}`}`] : []);
@@ -81,6 +92,9 @@ function review(argv: string[]): void {
     start = before.commit;
     startIs = `the commit reviewed as ${after}`;
     earlier = before.findings;
+    let look = before;
+    for (said = look.reason; look.after; said ??= look.reason) look = readReview(repo, look.after)!;
+    changeStart = look.start;
     covered = readBrief(repo, `${after}-1`)!.risks;
   } else {
     start = gitOut(repo, ['merge-base', settings.ref, commit]);
@@ -110,7 +124,7 @@ function review(argv: string[]): void {
       start,
       files,
       after,
-      askReason: !after && n === 1 && needsReason(repo, start, commit, settings),
+      askReason: n === 1 && (!said || said.status === 'missing') && needsReason(repo, changeStart ?? start, commit, settings),
       risks,
       earlier: n === 1 ? earlier : [],
     };
@@ -130,6 +144,11 @@ function review(argv: string[]): void {
 }
 
 async function main([command, ...rest]: string[]): Promise<void> {
+  // This hook answers for itself: it refuses when it can't tell.
+  if (command === 'hook' && rest[0] === 'before-command') {
+    process.exitCode = await beforeCommand();
+    return;
+  }
   if (command === 'hook') {
     // Whatever happens, a hook exits 0 and prints nothing.
     try {
@@ -141,8 +160,11 @@ async function main([command, ...rest]: string[]): Promise<void> {
     }
     return;
   }
-  if (command !== 'review') throw new Error(USAGE);
-  review(rest);
+  if (command === 'review') return review(rest);
+  if (command === 'land') return land(rest);
+  if (command === 'check') return check(rest);
+  if (command === 'init') return init(rest);
+  throw new Error(USAGE);
 }
 
 main(process.argv.slice(2)).catch((e: Error) => {

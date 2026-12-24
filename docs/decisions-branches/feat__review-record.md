@@ -11,3 +11,14 @@
 
 ---
 
+## 2026-12-24 00:53 - Merges to the landing branch go through clud-bug land, and a hook refuses the other ways in
+
+**Reasoning:** A record nobody has to look at gets skipped. land works everything out again from the change and the saved answers, so a brief or a chat can't talk it into a merge. The hook was run over 260 real commands: every merge and every push to dev was caught, and none was missed
+
+**Alternatives considered:** A required check on GitHub: it needs a server, and it can't see which agent did the review, Reading inside shell commands to see whether a reviewer changed the code: on 88 real reviews it would have refused 12 honest ones
+
+**Implications:**
+- The hook goes in ~/.claude/settings.json once, and stays silent in any repository without a since setting
+
+---
+

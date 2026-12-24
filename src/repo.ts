@@ -16,7 +16,8 @@ export interface Settings {
 
 export function git(repo: string, args: string[], input?: string) {
   const env = { ...process.env };
-  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) delete env[k];
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_EXTERNAL_DIFF', 'GIT_DIFF_OPTS']) delete env[k];
+  env['GIT_NO_REPLACE_OBJECTS'] = '1';
   const r = spawnSync('git', ['-C', repo, ...args], { env, input, timeout: 20_000, maxBuffer: 1 << 28 });
   return { ok: r.status === 0, out: r.stdout?.toString('utf8') ?? '', raw: r.stdout, err: r.stderr?.toString('utf8').trim() ?? '' };
 }
@@ -82,6 +83,9 @@ export function readSettings(repo: string, commit: string): Settings {
   const named = names.filter(
     (n, i) => parse(texts[i])?.['lands'] === n && !git(repo, ['merge-base', '--is-ancestor', commit, all.get(n)!]).ok,
   );
+  // A settings file that can't be read might have named its branch, so `dev` is no safe answer.
+  const broken = names.filter((n, i) => texts[i] != null && !parse(texts[i]) && !isAncestor(repo, commit, all.get(n)!));
+  if (!named.length && broken.length) throw new Error(`can't read ${SETTINGS_PATH} on ${broken.join(', ')}: it is not a JSON object`);
   const refused = named.find((n) => n === 'main' || n === 'master');
   if (refused) throw new Error(`the settings on ${refused} name it as the landing branch; main and master are refused`);
   if (named.length > 1) throw new Error(`more than one branch names itself as the landing branch: ${named.join(', ')}`);
@@ -89,7 +93,11 @@ export function readSettings(repo: string, commit: string): Settings {
   const lands = named[0] ?? 'dev';
   const ref = all.get(lands);
   if (!ref) throw new Error(`there is no ${lands} branch, here or on origin, and no other branch's settings name itself`);
-  const text = texts[names.indexOf(lands)];
+  return toSettings(lands, ref, texts[names.indexOf(lands)]);
+}
+
+/** The settings file's text as the settings of `lands`, the branch it was read from. */
+function toSettings(lands: string, ref: string, text: string | null | undefined): Settings {
   const file = parse(text);
   if (text != null && !file) throw new Error(`${SETTINGS_PATH} on ${lands} is not a JSON object`);
   if (file?.['lands'] !== undefined && file['lands'] !== lands) {
@@ -100,13 +108,40 @@ export function readSettings(repo: string, commit: string): Settings {
     throw new Error(`"risky" in ${SETTINGS_PATH} on ${lands} must map each path to its risk in words`);
   }
   const since = file?.['since'];
-  return {
-    lands,
-    ref,
-    since: typeof since === 'string' && since ? since : null,
-    risky: risky as Record<string, string>,
-  };
+  return { lands, ref, since: typeof since === 'string' && since ? since : null, risky: risky as Record<string, string> };
 }
+
+/** `branch` as a landing branch, by its own settings on origin. Throws when it isn't one. */
+export function settingsOf(repo: string, branch: string): Settings {
+  if (branch === 'main' || branch === 'master') throw new Error('main and master are refused');
+  const ref = `refs/remotes/origin/${branch}`;
+  const [text] = settingsFiles(repo, [ref]);
+  if (branch !== 'dev' && parse(text)?.['lands'] !== branch) throw new Error(`its settings don't name it`);
+  return toSettings(branch, ref, text);
+}
+
+/** The landing branches that are switched on, as the local clone has them. */
+export function switchedOn(repo: string): Settings[] {
+  const all = [...branches(repo)].filter(([name]) => name !== 'main' && name !== 'master');
+  const texts = settingsFiles(repo, all.map(([, ref]) => ref));
+  const found = all.flatMap(([name, ref], i) => {
+    const file = parse(texts[i]);
+    const names = file?.['lands'] === name || (name === 'dev' && file?.['lands'] === undefined);
+    return names && typeof file?.['since'] === 'string' && file['since'] ? [toSettings(name, ref, texts[i])] : [];
+  });
+  const dev = all.findIndex(([name]) => name === 'dev');
+  if (!found.length && texts[dev] != null && !parse(texts[dev])) throw new Error(`can't read ${SETTINGS_PATH} on dev`);
+  return found;
+}
+
+/** The top of the working tree clud-bug was run in. */
+export function topLevel(): string {
+  const top = git(process.cwd(), ['rev-parse', '--show-toplevel']);
+  if (!top.ok) throw new Error('not in a git repository');
+  return top.out.replace(/\n$/, '');
+}
+
+export const isAncestor = (repo: string, a: string, b: string) => git(repo, ['merge-base', '--is-ancestor', a, b]).ok;
 
 /** `**` crosses folders, `*` stays inside one. */
 export function globMatch(pattern: string, path: string): boolean {
@@ -117,15 +152,26 @@ export function globMatch(pattern: string, path: string): boolean {
   return new RegExp(`^${source}$`).test(path);
 }
 
+/** `git diff` with everything a person's own settings could use to hide or reshape a change switched off. */
+export const diffArgs = (...rest: string[]) => [
+  '--no-replace-objects', '-c', 'core.quotePath=false', '-c', 'core.attributesFile=/dev/null', 'diff',
+  '--no-renames', '--ignore-submodules=none', '--submodule=short', '--no-ext-diff', '--no-textconv', '--no-relative',
+  '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '-O/dev/null', ...rest,
+];
+
 /** Every path the range touches. A moved file counts under both names. */
 export function filesIn(repo: string, start: string, commit: string): string[] {
-  return gitOut(repo, ['diff', '--no-renames', '--name-only', '-z', start, commit]).split('\0').filter(Boolean);
+  return gitOut(repo, diffArgs('--name-only', '-z', start, commit)).split('\0').filter(Boolean);
 }
 
 /** The named risks that call for a second reviewer. Empty when nothing names one. */
 export function namedRisks(files: string[], settings: Settings): string[] {
   const risks = Object.entries(settings.risky)
-    .filter(([pattern]) => files.some((f) => globMatch(pattern, f)))
+    // A folder's name covers everything under it.
+    .filter(([pattern]) => {
+      const name = pattern.replace(/\/+$/, '');
+      return files.some((f) => globMatch(name, f) || globMatch(`${name}/**`, f));
+    })
     .map(([, risk]) => risk);
   const checks = ['.github/**', '.claude/**', 'scripts/check.sh', SETTINGS_PATH];
   if (files.some((f) => checks.some((p) => globMatch(p, f)))) risks.push('a change to the checks');
@@ -137,7 +183,7 @@ export function needsReason(repo: string, start: string, commit: string, setting
   if (!git(repo, ['cat-file', '-e', `${settings.ref}:${DECISIONS}`]).ok) return false;
   if (filesIn(repo, start, commit).some((f) => f.startsWith(`${DECISIONS}/`))) return false;
   let lines = 0;
-  for (const row of gitOut(repo, ['diff', '--no-renames', '--numstat', '-z', start, commit]).split('\0')) {
+  for (const row of gitOut(repo, diffArgs('--numstat', '-z', start, commit)).split('\0')) {
     const [added, removed, path] = row.split('\t');
     if (!path || path.startsWith('docs/') || /\.mdx?$/.test(path)) continue;
     lines += (Number(added) || 0) + (Number(removed) || 0);

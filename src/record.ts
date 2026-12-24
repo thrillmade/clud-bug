@@ -1,7 +1,9 @@
 // The files under <git common dir>/clud-bug/: each brief, each answer, and why an answer didn't count.
 
 import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { commonDir } from './repo.js';
 
 export interface Finding {
@@ -60,9 +62,9 @@ export const mentions = (text: string) =>
   [...text.matchAll(/clud-bug review (cb-[0-9a-f]{6}-\d+)(?:\] repository: (.+?)\r?$)?/gm)].map((m) => ({ number: m[1]!, repo: m[2] }));
 
 /** From the marker on, with the same indent taken off every line, the message starts with the whole brief. */
-export function isWhole(message: string, brief: string): boolean {
+export function isWhole(message: string, number: string, brief: string): boolean {
   const text = message.replace(/\r\n/g, '\n');
-  const first = markers(text)[0];
+  const first = markers(text).find((m) => m.number === number);
   if (!first) return false;
   return text
     .slice(first.at)
@@ -101,14 +103,27 @@ export function write(dir: string, name: string, value: unknown, keep: boolean):
   }
 }
 
+/** Never throws: a line that can't be written must not cost an answer. */
 export function note(dir: string, line: string): void {
-  mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, 'problems.log'), `${new Date().toISOString()} ${line.replace(/\s+/g, ' ')}\n`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, 'problems.log'), `${new Date().toISOString()} ${line.replace(/\s+/g, ' ')}\n`);
+  } catch {
+    // Nowhere to say so.
+  }
 }
 
+/** Where a line goes when no repository can be found for it. */
+export const homeDir = () => join(homedir(), '.clud-bug');
+
 export function problems(repo: string): string[] {
-  const path = join(recordDir(repo), 'problems.log');
-  return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
+  return [homeDir(), recordDir(repo)].flatMap((dir) => {
+    try {
+      return readFileSync(join(dir, 'problems.log'), 'utf8').split('\n').filter(Boolean);
+    } catch {
+      return [];
+    }
+  });
 }
 
 export const readBrief = (repo: string, number: string) => readJson<Brief>(join(recordDir(repo), `${number}.brief.json`));
@@ -119,16 +134,31 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 /** The JSON block the report ends with, checked against what this brief asked. Throws the reason. */
 export function parseAnswer(report: string, brief: Brief): Answer {
   const text = report.trim();
-  const open = [...text.matchAll(/^[ \t]*```json[ \t]*$/gm)].pop();
-  if (!open || !text.endsWith('```')) throw new Error("the report doesn't end with a JSON block");
-  let v: unknown;
-  try {
-    v = JSON.parse(text.slice(open.index + open[0].length, -3));
-  } catch {
-    throw new Error("the JSON block doesn't parse");
-  }
+  // Each ```json block, from its opening line to the next closing one.
+  const blocks = [...text.matchAll(/^[ \t]*```json[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*$/gm)];
+  const last = blocks.at(-1);
+  if (!last || last.index + last[0].length !== text.length) throw new Error("the report doesn't end with a JSON block");
+  const read = (json: string): unknown => {
+    try {
+      return JSON.parse(json);
+    } catch {
+      return undefined;
+    }
+  };
+  const v = read(last[1]!);
+  if (v === undefined) throw new Error("the JSON block doesn't parse");
   if (!isObject(v)) throw new Error('the JSON block is not an object');
   if (v['review'] !== brief.number) throw new Error(`it answers review ${String(v['review'])}, not ${brief.number}`);
+  const same = blocks.map((b) => read(b[1]!)).filter((b) => isObject(b) && b['review'] === brief.number);
+  if (same.some((b) => !isDeepStrictEqual(b, v))) throw new Error('the report holds more than one answer block for this review');
+  const rowsOf = (x: unknown) => (Array.isArray(x) ? x : [x]).filter(isObject);
+  const unknown = [
+    [rowsOf(v), 'review not_checked findings reason earlier'],
+    [rowsOf(v['findings']), 'file line breaks sure blocks'],
+    [rowsOf(v['reason']), 'status why'],
+    [rowsOf(v['earlier']), 'n status why'],
+  ].flatMap(([rows, keys]) => (rows as Record<string, unknown>[]).flatMap((r) => Object.keys(r).filter((k) => !(keys as string).split(' ').includes(k))));
+  if (unknown.length) throw new Error(`it has a key we don't know: "${unknown[0]}"`);
   const { not_checked, findings, reason, earlier } = v;
   if (!Array.isArray(not_checked) || !not_checked.every(isText)) throw new Error('"not_checked" must be a list of text');
   const whole = (f: unknown) =>
@@ -179,6 +209,14 @@ export interface Review {
   /** What is still open: earlier findings not closed, then the new ones. */
   findings: Finding[];
   reason: Reason | null;
+}
+
+/** Every review this repository holds. */
+export function listReviews(repo: string): Review[] {
+  const dir = recordDir(repo);
+  if (!existsSync(dir)) return [];
+  const ids = readdirSync(dir).flatMap((f) => /^(cb-[0-9a-f]{6})-1\.brief\.json$/.exec(f)?.[1] ?? []);
+  return ids.map((id) => readReview(repo, id)!);
 }
 
 /** A review with its answers and its result, worked out here and never taken from an agent. */
