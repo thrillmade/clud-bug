@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { type Brief, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readReview, recordDir, reviewOf, type Saved, write } from './record.js';
+import { type Brief, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readRefused, readReview, recordDir, reviewOf, type Saved, saysBlocks, write } from './record.js';
 import { type Call, wroteIn } from './wrote.js';
 
 interface Entry {
@@ -162,8 +162,9 @@ export function agentFinished(input: string): void {
     }
 
     const path = `${dir}/${number}.answer.json`;
-    if (saved.answer && write(dir, `${number}.answer.json`, saved, true)) return;
-    if (existsSync(path)) {
+    if (saved.answer && write(dir, `${number}.answer.json`, saved)) return;
+    // A refused one that says something blocks is saved below, beside the readable answer.
+    if (existsSync(path) && (saved.answer || !saysBlocks(report ?? ''))) {
       // Only a second, different answer is worth a line. Talk after a saved one is not.
       let other = saved.answer;
       try {
@@ -176,7 +177,11 @@ export function agentFinished(input: string): void {
       }
       return;
     }
-    write(dir, `${number}.refused.json`, saved, false);
+    // Each refused answer is its own file, and none is ever replaced: any of them may hold a finding.
+    const first = `${number}.refused.json`;
+    if (!write(dir, first, saved) && readRefused(`${dir}/${first}`)?.report !== report) {
+      write(dir, `${number}.${hashOf(report ?? '')}.refused.json`, saved);
+    }
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
   } catch (e) {
     // A hook never stops the chat.

@@ -1,6 +1,7 @@
 // The files under <git common dir>/clud-bug/: each brief, each answer, and why an answer didn't count.
 
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -86,17 +87,16 @@ function readJson<T>(path: string): T | null {
   }
 }
 
-/** Writes the whole file or nothing. With `keep`, an existing file wins and this returns false. */
-export function write(dir: string, name: string, value: unknown, keep: boolean): boolean {
+/** Writes the whole file or nothing. An existing file wins, and this returns false. */
+export function write(dir: string, name: string, value: unknown): boolean {
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${name}.${process.pid}`);
   writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
   try {
-    if (keep) linkSync(tmp, join(dir, name));
-    else renameSync(tmp, join(dir, name));
+    linkSync(tmp, join(dir, name));
     return true;
   } catch (e) {
-    if (keep && (e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw e;
   } finally {
     rmSync(tmp, { force: true });
@@ -195,6 +195,46 @@ export function parseAnswer(report: string, brief: Brief): Answer {
   return { not_checked, findings: findings as Finding[], reason: why, earlier: rows };
 }
 
+/**
+ * Whether a refused answer's text says something blocks. When in doubt it does: all it takes is the word,
+ * once every well-formed "blocks": false is set aside. Holding too much costs 1 look.
+ */
+export const saysBlocks = (text: string) => /block/i.test(text.replace(/["']blocks["']\s*:\s*["']?false["']?\s*(?=[,}\]])/gi, ''));
+
+export const hashOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+
+/** A saved refused answer, or null where there is none or the file is damaged. */
+export function readRefused(path: string): Saved | null {
+  try {
+    const v: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return isObject(v) && (v['report'] === null || typeof v['report'] === 'string') ? (v as unknown as Saved) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 1 open item for each of a review's refused answers that says something blocks, named by its review number
+ * and a hash of its whole text. Nothing is read out of the text. A damaged file is 1 item too.
+ */
+export function refusedIn(repo: string, id: string): Finding[] {
+  const dir = recordDir(repo);
+  const pattern = new RegExp(`^(${reviewOf(id)}-\\d+)(\\.\\w+)?\\.refused\\.json$`);
+  return readdirSync(dir).flatMap((name) => {
+    const number = pattern.exec(name)?.[1];
+    if (!number) return [];
+    // The same words from every worktree, or a look couldn't close it.
+    const path = realpathSync(join(dir, name));
+    const held = (breaks: string) => [{ file: '?', line: null, breaks, sure: 'unknown', blocks: true }];
+    const saved = readRefused(path);
+    if (!saved) return held(`clud-bug can't read ${path}, which may have held a finding. Read it; if nothing in it blocks, delete it.`);
+    const text = saved.report ?? '';
+    if (!saysBlocks(text)) return [];
+    const named = `refused answer ${number} ${hashOf(text)} says something blocks`;
+    return held(text.length > 4000 ? `${named}. It is too long to show here; read all of it in ${path}` : `${named}: ${text}`);
+  });
+}
+
 export interface Reviewer extends Saved {
   result: Result;
 }
@@ -233,9 +273,10 @@ export function readReview(repo: string, id: string): Review | null {
   if (!first) return null;
 
   const reviewers = briefs.map((b): Reviewer => {
+    const refused = join(dir, `${b.number}.refused.json`);
     const saved = readJson<Saved>(join(dir, `${b.number}.answer.json`)) ??
-      readJson<Saved>(join(dir, `${b.number}.refused.json`)) ??
-      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: 'no answer yet' };
+      readRefused(refused) ??
+      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: existsSync(refused) ? `${refused} is damaged; delete it` : 'no answer yet' };
     const a = saved.answer;
     const open = a && (a.findings.length > 0 || a.earlier.some((e) => e.status === 'still open'));
     return { ...saved, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };
@@ -244,6 +285,7 @@ export function readReview(repo: string, id: string): Review | null {
   // The first reviewer is the one asked about the earlier findings.
   const closing = reviewers[0]!.answer;
   const stillOpen = first.earlier.filter((_, i) => !closing || closing.earlier[i]?.status === 'still open');
+  const own = [...reviewers.flatMap((r) => r.answer?.findings ?? []), ...refusedIn(repo, review)];
   return {
     review,
     commit: first.commit,
@@ -254,7 +296,7 @@ export function readReview(repo: string, id: string): Review | null {
     result: reviewers.some((r) => r.result === 'not reviewed')
       ? 'not reviewed'
       : reviewers.some((r) => r.result === 'findings') ? 'findings' : 'clean',
-    findings: [...stillOpen, ...reviewers.flatMap((r) => r.answer?.findings ?? [])],
+    findings: [...stillOpen, ...new Map(own.map((f) => [JSON.stringify(f), f])).values()],
     reason: reviewers[0]?.answer?.reason ?? null,
   };
 }
@@ -271,9 +313,13 @@ export interface Open {
  */
 export function openIn(repo: string, base: string, head: string): { reviews: Review[]; open: Open[] } {
   const commits = gitOut(repo, ['rev-list', '--topo-order', `${base}..${head}`]).split('\n');
-  const reviews = listReviews(repo)
-    .filter((r) => commits.includes(r.commit))
-    .sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit));
+  const all = listReviews(repo).filter((r) => commits.includes(r.commit));
+  // Looks that changed no file share a commit, so there the one with more looks behind it is the newer.
+  const depth = (r: Review): number => {
+    const before = all.find((b) => b.review === r.after);
+    return before ? 1 + depth(before) : 0;
+  };
+  const reviews = all.sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit) || depth(b) - depth(a));
   const open = reviews.flatMap((r) => {
     // Every look after this one in its chain. A look's commit comes after the one it follows, so go oldest first.
     const chain = new Set([r.review]);
@@ -281,7 +327,7 @@ export function openIn(repo: string, base: string, head: string): { reviews: Rev
     const later = reviews.filter((next) => next !== r && chain.has(next.review) && next.result !== 'not reviewed');
     const shown = new Set(later.flatMap((next) => readBrief(repo, `${next.review}-1`)!.earlier.map((f) => JSON.stringify(f))));
     // One with a gap adds only its own findings: the earlier ones stay with the review it followed.
-    const held = r.result === 'not reviewed' ? r.reviewers.flatMap((w) => w.answer?.findings ?? []) : r.findings;
+    const held = r.result === 'not reviewed' ? [...r.reviewers.flatMap((w) => w.answer?.findings ?? []), ...refusedIn(repo, r.review)] : r.findings;
     // Only the newest look takes --after, so it is the one to name.
     return held.filter((f) => !shown.has(JSON.stringify(f))).map((finding) => ({ finding, review: later[0]?.review ?? r.review }));
   });

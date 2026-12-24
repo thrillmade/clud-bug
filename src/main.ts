@@ -118,7 +118,9 @@ function review(argv: string[]): void {
   }
 
   const files = filesIn(repo, start, commit);
-  if (!files.length) throw new Error(`nothing to review between ${start} and ${commit}`);
+  // A look needs no changed file when it has earlier findings, since the fix may be in the commit already
+  // reviewed, or when the commit is a new one.
+  if (!files.length && !(after && (earlier.length || commit !== start))) throw new Error(`nothing to review between ${start} and ${commit}`);
 
   const named = namedRisks(files, settings);
   if (values.second !== undefined) {
@@ -146,15 +148,18 @@ function review(argv: string[]): void {
     };
     const lookFor =
       n === 2 ? `${after ? 'at the fix only, and ' : ''}only this risk: ${risk}.`
+      : after && !files.length ? (earlier.length ? 'Nothing changed since the last look. Check each earlier finding against the commit.' : 'No file changed since the last look. Check the commit itself, such as its message.')
       : after ? `at the fix only: ${FIRST}${covered.length ? ` Also this risk: ${covered.join('; ')}.` : ''}`
       : FIRST;
     return { ...b, text: briefText(b, repo, startIs, lookFor) };
   });
 
-  for (const line of problems(repo).slice(-10)) console.error(`clud-bug: ${line}`);
+  // Only the last day's: each line starts with its time.
+  const recent = problems(repo).filter((l) => Date.now() - Date.parse(l.split(' ')[0]!) < 86_400_000);
+  for (const line of recent.slice(-10)) console.error(`clud-bug: ${line}`);
   const dir = recordDir(repo);
   for (const b of briefs) {
-    if (!write(dir, `${b.number}.brief.json`, b, true)) throw new Error(`review number ${b.number} is taken; run it again`);
+    if (!write(dir, `${b.number}.brief.json`, b)) throw new Error(`review number ${b.number} is taken; run it again`);
   }
   console.log(briefs.map((b, i) => `===== brief ${i + 1} of ${briefs.length}: send it whole to its own \`reviewer\` agent =====\n${b.text}`).join('\n\n'));
 }
