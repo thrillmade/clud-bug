@@ -27,7 +27,6 @@ clud-bug
 │   └── check.sh
 ├── site
 │   ├── app
-│   ├── lib
 │   ├── .gitignore
 │   ├── next.config.ts
 │   ├── package-lock.json
