@@ -13,6 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
+## 2026-12
+
+- **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
+
 ## 2026-09 (18 decisions)
 
 - **2026-09-15** — Review passes resolve to dispatched roles from the agent roster; the tier config becomes the deprecated fallback (#268) *(feat/268-roster-reader)* — [decisions-branches/feat__268-roster-reader.md](decisions-branches/feat__268-roster-reader.md)
