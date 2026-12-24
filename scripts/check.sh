@@ -9,28 +9,49 @@
 unset CDPATH # or this cd could land in another folder, whose files are then deleted
 cd "$(dirname "$0")/.." || exit 1
 
-only=" $* "
-asked=$#
-ran=0
+set -o pipefail
+asked=("$@")
+names=()
 failed=()
+has() {
+  local x want=$1
+  shift
+  for x; do [ "$x" = "$want" ] && return 0; done
+  return 1
+}
 check() {
   local name=$1
   shift
-  [ "$asked" -eq 0 ] || [[ $only == *" $name "* ]] || return 0
-  ran=$((ran + 1))
+  names+=("$name")
+  [ ${#asked[@]} -eq 0 ] || has "$name" "${asked[@]}" || return 0
   echo "== $name"
   "$@" || { echo "FAILED: $name"; failed+=("$name"); }
 }
 
-# dist/ and Next's generated types are removed first: a laptop keeps them
-# between runs, and a deleted source file would still pass against them.
+# dist/ is removed first: a laptop keeps it between runs, and a deleted source
+# file would still pass against it.
 build() { rm -rf dist && npm run build; }
-site_typecheck() {
-  rm -rf site/.next/types site/.next/dev/types && npm --prefix site run typecheck
+
+# The site is installed and built in a copy outside the repo, as Vercel sees it.
+# In place, it would also find packages in the root node_modules.
+site=
+trap 'rm -rf "$site"' EXIT
+site_install() {
+  [ -n "$site" ] && return 0
+  local dir
+  dir=$(mktemp -d) && dir=$(cd "$dir" && pwd -P) || return 1
+  if ! { (cd site && tar -cf - --exclude=./node_modules --exclude=./.next \
+    --exclude=./next-env.d.ts --exclude='*.tsbuildinfo' .) | tar -xf - -C "$dir" &&
+    npm --prefix "$dir" ci; }; then
+    rm -rf "$dir"
+    return 1
+  fi
+  site=$dir
 }
+site_run() { site_install && npm --prefix "$site" run "$1"; }
 
 # Sets $actionlint to the pinned version: the installed one if it matches, else a
-# checksummed copy in the git-ignored .tools/.
+# copy from a checksummed download in the git-ignored .tools/.
 pin=1.7.12
 find_actionlint() {
   # Without shellcheck, actionlint skips every `run:` block and still passes.
@@ -38,8 +59,6 @@ find_actionlint() {
     { echo "shellcheck is not installed (brew install shellcheck)"; return 1; }
   actionlint=$(command -v actionlint) &&
     [ "$("$actionlint" -version | head -n 1)" = "$pin" ] && return 0
-  actionlint=.tools/actionlint-$pin/actionlint
-  [ -x "$actionlint" ] && return 0
 
   local platform sum
   case "$(uname -s) $(uname -m)" in
@@ -50,12 +69,16 @@ find_actionlint() {
     *) echo "no pinned actionlint for this platform: install $pin"; return 1 ;;
   esac
   local dir=.tools/actionlint-$pin tarball=actionlint_${pin}_$platform.tar.gz
-  echo "fetching actionlint $pin into $dir"
-  mkdir -p "$dir" &&
-    curl -fsSL -o "$dir/$tarball" \
-      "https://github.com/rhysd/actionlint/releases/download/v$pin/$tarball" &&
-    echo "$sum  $dir/$tarball" | shasum -a 256 -c - &&
-    tar -xzf "$dir/$tarball" -C "$dir" actionlint
+  actionlint=$dir/actionlint
+  # Unpacked afresh each time, so a half-written or swapped binary is never run.
+  if ! echo "$sum  $dir/$tarball" | shasum -a 256 -c - >/dev/null 2>&1; then
+    echo "fetching actionlint $pin into $dir"
+    mkdir -p "$dir" &&
+      curl -fsSL -o "$dir/$tarball" \
+        "https://github.com/rhysd/actionlint/releases/download/v$pin/$tarball" &&
+      echo "$sum  $dir/$tarball" | shasum -a 256 -c - || return 1
+  fi
+  rm -f "$actionlint" && tar -xzf "$dir/$tarball" -C "$dir" actionlint
 }
 
 # The workflows we ship to other repos, rendered as `clud-bug init` would.
@@ -94,17 +117,16 @@ check install npm ci
 check build build
 check tests npm test
 check fixtures npm run test:fixtures
-check site-install npm --prefix site ci
-check site-typecheck site_typecheck
-check site-build npm --prefix site run build
+check site-install site_install
+check site-typecheck site_run typecheck
+check site-build site_run build
 check lint-templates lint_templates
 check lint-workflows lint_workflows
 
-# A misspelled part name must not pass by running nothing.
-if [ "$ran" -lt "$asked" ]; then
-  echo "check.sh FAILED: unknown part in:$only"
-  exit 1
-fi
+# A misspelled part must not pass by running nothing.
+for arg in "${asked[@]}"; do
+  has "$arg" "${names[@]}" || failed+=("no part named '$arg'")
+done
 if [ ${#failed[@]} -ne 0 ]; then
   printf 'check.sh FAILED: %s' "${failed[0]}"
   [ ${#failed[@]} -gt 1 ] && printf ', %s' "${failed[@]:1}"
