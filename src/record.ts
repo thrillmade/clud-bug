@@ -76,6 +76,9 @@ export function isWhole(message: string, number: string, brief: string): boolean
 }
 export const reviewOf = (number: string) => number.replace(/^(cb-[0-9a-f]{6})-\d+$/, '$1');
 
+/** A reviewer's name, for people to read: it goes by the place in the review, the number's last part. */
+export const nameOf = (number: string) => (number.endsWith('-1') ? 'Beetle' : 'Wasp');
+
 export const recordDir = (repo: string) => join(commonDir(repo), 'clud-bug');
 
 function readJson<T>(path: string): T | null {

@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { type Finding, openIn, problems, type Review, readBrief, readReview } from './record.js';
+import { type Finding, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
 import { filesIn, git, gitOut, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
 
 interface Check {
@@ -70,11 +70,11 @@ function judge(repo: string, review: Review, head: string, base: string, setting
       : `clud-bug review ${r.commit}${r.after && r.result === 'not reviewed' ? ` --after ${r.after}` : ''}`;
     for (const who of r.reviewers.filter((w) => w.result === 'not reviewed')) {
       const why = who.refused ?? `not checked: ${who.answer?.not_checked.join(', ')}`;
-      refusals.push({ what: `reviewer ${who.number} has no answer that counts (${why})`, next: again, then: 'send each brief to a new agent' });
+      refusals.push({ what: `${nameOf(who.number)}, reviewer ${who.number}, has no answer that counts (${why})`, next: again, then: 'send each brief to a new agent' });
     }
     const agents = r.reviewers.flatMap((w) => (w.answer && w.agent ? [w.agent] : []));
     if (new Set(agents).size < agents.length) {
-      refusals.push({ what: `the same agent answered twice for review ${r.review}`, next: again, then: 'give each brief its own agent' });
+      refusals.push({ what: `the same agent answered as both Beetle and Wasp for review ${r.review}`, next: again, then: 'give each brief its own agent' });
     }
     const start = before ? before.commit : gitOut(repo, ['merge-base', base, r.commit]);
     const files = filesIn(repo, start, r.commit);
@@ -86,7 +86,7 @@ function judge(repo: string, review: Review, head: string, base: string, setting
     const two = before ? risks.length > 0 : risks.length > 0 || !settings.since;
     if (two && r.reviewers.length < 2) {
       refusals.push({
-        what: `review ${r.review} had 1 reviewer and this needs 2 (${risks.join('; ') || "the repository isn't switched on"})`,
+        what: `review ${r.review} had 1 reviewer, Beetle, and this needs 2, with Wasp (${risks.join('; ') || "the repository isn't switched on"})`,
         // Named risks and a repository not switched on get 2 reviewers by themselves; --second makes sure.
         next: !r.after && risks.length ? `${again} --second ${quote(risks.join('; '))}` : again,
       });

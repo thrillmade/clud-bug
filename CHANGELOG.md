@@ -8,6 +8,8 @@ All notable changes to clud-bug. Format follows [Keep a Changelog](https://keepa
 
 clud-bug is now a small tool that runs on your machine, inside Claude Code. It checks that work landing on a shared branch was reviewed by an agent that didn't build it. It has 4 commands: `review`, `land`, `check`, and `init`. See [the review record](docs/review-record.md).
 
+Its 2 reviewers have names: Beetle reviews every change, and Wasp joins on risky work.
+
 **Gone:**
 
 - Reviews on GitHub: the workflow templates, the `strict-mode-gate` action, inline comments, the check run, and the hosted notary.
