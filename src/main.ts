@@ -2,6 +2,7 @@
 // clud-bug: check that work was reviewed before it lands. See docs/review-record.md.
 
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { check, init } from './admin.js';
 import { beforeCommand } from './guard.js';
@@ -10,11 +11,24 @@ import { land } from './land.js';
 import { type Brief, type Finding, listReviews, marker, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
 import { diffArgs, REPAIRS, filesIn, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
-const USAGE = `usage:
+const USAGE = `clud-bug checks that work was reviewed by another agent before it lands.
+
+usage:
   clud-bug review <commit> [--second "<the risk>"] [--after <review number>]
+      Print the brief for each reviewer.
   clud-bug land <pull request number or branch> [--merge] [--owner "<their words>"] [--subject "<text>"] [--body-file <file>]
+      Check the record, then merge.
   clud-bug check
-  clud-bug init [--lands <branch>]`;
+      List the commits that landed with no record.
+  clud-bug init [--lands <branch>]
+      Write the settings file.`;
+const DOCS = 'https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md';
+// Commands and flags of the versions before 2.0, so that each gets an answer and not a parse error.
+const GONE = new Set(['add', 'audit', 'build-bundle', 'config', 'configure-github', 'edit-workflow', 'eval', 'list', 'post-check-run', 'post-inline-threads', 'refresh', 'remove', 'render', 'resolve-threads', 'review-done', 'review-prompt', 'select-review-event', 'update', 'update-skill-usage', 'usage', '--spec-version']);
+const GONE_FLAGS = new Map([
+  ['review', ['--pr', '--repo', '--range', '--trigger', '--json', '--dry-run', '--local-only', '--preset', '--diff-size', '--quiet', '-q']],
+  ['init', ['--accept-all', '-y', '--offline', '--no-set-protection', '--with-skdd', '--with-local-review', '--with-hooks', '--no-hooks', '--with-design', '--branch', '--preset', '--strict', '--no-strict', '--quiet', '-q']],
+]);
 const FIRST = 'anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true.';
 const USUAL = ['money', 'sign-in', 'permissions', 'saved data', 'client files', 'a release', 'private material made public', 'a change to the checks'];
 
@@ -162,11 +176,22 @@ async function main([command, ...rest]: string[]): Promise<void> {
     }
     return;
   }
+  const gone = command !== undefined && (GONE.has(command) ? command
+    : rest.map((a) => a.split('=')[0]!).find((a) => GONE_FLAGS.get(command)?.includes(a)));
+  if (gone) throw new Error(`"${gone === command ? command : `${command} ${gone}`}" is gone as of 2.0. See ${DOCS}`);
+  if (command === undefined || command === 'help' || [command, ...rest].some((a) => a === '--help' || a === '-h')) {
+    console.log(USAGE);
+    return;
+  }
+  if (command === '--version' || command === '-v') {
+    console.log((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version);
+    return;
+  }
   if (command === 'review') return review(rest);
   if (command === 'land') return land(rest);
   if (command === 'check') return check(rest);
   if (command === 'init') return init(rest);
-  throw new Error(USAGE);
+  throw new Error(`there is no command "${command}".\n\n${USAGE}`);
 }
 
 main(process.argv.slice(2)).catch((e: Error) => {

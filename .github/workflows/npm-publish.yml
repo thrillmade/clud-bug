@@ -10,9 +10,10 @@ name: npm publish
 # Modes
 # -----
 #   publish (default)
-#     Triggered by tag push OR workflow_dispatch with a tag input.
-#     Checks out the tag, runs prepublishOnly tests, publishes to npm
-#     with --provenance.
+#     Triggered by a `v*` tag push, or workflow_dispatch with a tag input.
+#     Checks out that tag, stops unless it is `v` + the version in
+#     package.json, then builds, tests, and publishes with --provenance.
+#     The package holds what `npm pack --dry-run` lists at that tag.
 #
 #   promote-tag
 #     workflow_dispatch only. Re-points an npm dist-tag (default
@@ -98,40 +99,45 @@ jobs:
       - name: Checkout the tag
         uses: actions/checkout@v7
         with:
-          # On tag push, github.ref is refs/tags/vX.Y.Z (correct).
-          # On workflow_dispatch (publish mode), inputs.tag is now
-          # required by the guard above, so the fallback to github.ref
-          # never fires here in practice — left for clarity.
-          ref: ${{ inputs.tag || github.ref }}
+          # Always a tag: a branch of the same name is never picked up.
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      - name: Check the tag names this version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "${TAG}" != "v${VERSION}" ]; then
+            echo "::error::tag '${TAG}' is not v${VERSION}, the version in package.json. Not publishing."
+            exit 1
+          fi
 
       - name: Set up Node + npm registry
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to a Trusted-Publishing-capable version
-        # Node 20 ships npm 10.x. npm 10 signs provenance attestations
+        # Node 22 ships npm 10.x. npm 10 signs provenance attestations
         # but does NOT exchange the OIDC token for a publish token —
         # it falls back to looking for NPM_TOKEN, finds none, and the
         # publish PUT gets rejected with a misleading 404. End-to-end
         # OIDC publish needs npm 11.5.1+.
         #
-        # Pin to npm@11 (not @latest): npm@latest is now npm 12, whose engine
-        # requires Node >=22.22 / 24.15 — it EBADENGINE-fails on this Node-20
-        # runner before publishing. npm@11 (latest 11.x) supports Node ^20.17
-        # and is OIDC-capable. (TODO: bump the runner to Node 22/24 — Node 20 is
-        # EOL — then @latest can return.)
+        # Pinned to npm@11, not @latest: npm 12 asks for a newer Node 22 than
+        # the runner may have, and would stop before publishing.
         run: npm install -g npm@11
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Publish
         # --provenance triggers the OIDC exchange + attestation
         # generation. --access public is required for unscoped packages.
-        # prepublishOnly runs npm test first, so a broken tag fails the
-        # publish loudly instead of silently shipping.
+        # prepublishOnly builds and tests first, so a broken tag fails the
+        # publish instead of shipping. prepack then rebuilds dist/ from
+        # empty, as `npm pack` does.
         #
         # Prerelease-aware dist-tag: npm does NOT auto-route a `-rc.N`
         # prerelease away from `latest` — a bare `npm publish` would point
@@ -153,14 +159,13 @@ jobs:
     steps:
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to a Trusted-Publishing-capable version
         # Same reason as the publish job: dist-tag is one of the calls
         # that needs OIDC end-to-end (sign + auth), which is npm 11.5.1+.
-        # Pinned to npm@11 (not @latest=12, which needs Node 22+) — see the
-        # publish job's note.
+        # Pinned to npm@11: see the publish job's note.
         run: npm install -g npm@11
 
       - name: Validate inputs

@@ -1,8 +1,8 @@
 {
   "name": "clud-bug",
-  "version": "0.7.0-rc.27",
-  "description": "Skill-driven Claude PR review. Ship a brand-voice skill, get brand reviews. Each finding cites the skill that motivated it. CLI installs the workflow + a baseline kit; add more from skills.sh.",
-  "homepage": "https://cludbug.dev",
+  "version": "2.0.0",
+  "description": "Checks that work was reviewed by an agent that didn't build it before it lands on a shared branch. Runs on your machine, inside Claude Code.",
+  "homepage": "https://github.com/thrillmade/clud-bug#readme",
   "bugs": "https://github.com/thrillmade/clud-bug/issues",
   "type": "module",
   "license": "MIT",
@@ -12,61 +12,34 @@
     "url": "git+https://github.com/thrillmade/clud-bug.git"
   },
   "keywords": [
-    "claude",
     "claude-code",
-    "github-action",
     "code-review",
     "pull-request",
-    "ai",
-    "skills"
+    "agents",
+    "git",
+    "hooks"
   ],
   "bin": {
     "clud-bug": "bin/clud-bug.js"
   },
   "files": [
     "bin",
-    "data",
     "dist",
-    "src",
-    "templates",
-    "fixtures",
     "README.md",
     "LICENSE"
   ],
-  "exports": {
-    ".": {
-      "import": "./dist/cli/index.js",
-      "types": "./dist/cli/index.d.ts"
-    },
-    "./core": {
-      "import": "./dist/core/index.js",
-      "types": "./dist/core/index.d.ts"
-    }
-  },
-  "main": "./dist/cli/index.js",
-  "types": "./dist/cli/index.d.ts",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
-    "prebuild": "node scripts/gen-version.mjs",
     "build": "tsc -p tsconfig.json",
-    "predev": "node scripts/gen-version.mjs",
-    "dev": "tsx src/cli/index.ts",
-    "pretest": "node scripts/gen-version.mjs",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "test:fixtures": "node scripts/fixture-check.mjs",
+    "prepack": "rm -rf dist && npm run build",
     "prepublishOnly": "npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
-    "tsx": "^4.19.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.0",
-    "yaml": "^2.9.0"
-  },
-  "dependencies": {
-    "zod": "^4.4.3"
+    "vitest": "^5.0.0"
   }
 }

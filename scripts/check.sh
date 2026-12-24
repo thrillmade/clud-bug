@@ -81,46 +81,21 @@ find_actionlint() {
   rm -f "$actionlint" && tar -xzf "$dir/$tarball" -C "$dir" actionlint
 }
 
-# The workflows we ship to other repos, rendered as `clud-bug init` would.
-lint_templates() {
-  find_actionlint && rm -rf .ci-rendered && node scripts/render-ci.mjs &&
-    "$actionlint" .ci-rendered/*.yml
-}
-
-# Our own workflows, plus the strict-mode-gate action's metadata (#291).
-# actionlint reads a local action only through a `uses: ./...` step, so a
-# throwaway workflow supplies one. It does not check the action's `run:` steps;
-# test/strict-mode-gate-base-ref.test.js covers those.
-# Workflows installed by logmind are linted upstream, not here.
+# Our own workflows. The others are installed by logmind and linted there.
 lint_workflows() {
-  find_actionlint && mkdir -p .ci-rendered &&
-    printf '%s\n' \
-      'name: strict-mode-gate metadata probe (made by check.sh, not a real workflow)' \
-      'on: push' \
-      'jobs:' \
-      '  probe:' \
-      '    runs-on: ubuntu-latest' \
-      '    steps:' \
-      '      - uses: ./.github/actions/strict-mode-gate' \
-      '        with:' \
-      '          github-token: lint-only-placeholder' \
-      >.ci-rendered/strict-mode-gate-probe.yml &&
-    "$actionlint" \
-      .github/workflows/ci.yml \
-      .github/workflows/benchmark.yml \
-      .ci-rendered/strict-mode-gate-probe.yml
+  find_actionlint && "$actionlint" \
+    .github/workflows/ci.yml \
+    .github/workflows/npm-publish.yml \
+    .github/workflows/dependabot-auto-merge.yml
 }
 
 check version node scripts/check-version.mjs
-check benchmark-claims node scripts/check-benchmark-claims.mjs
 check install npm ci
 check build build
 check tests npm test
-check fixtures npm run test:fixtures
 check site-install site_install
 check site-typecheck site_run typecheck
 check site-build site_run build
-check lint-templates lint_templates
 check lint-workflows lint_workflows
 
 # A misspelled part must not pass by running nothing.
