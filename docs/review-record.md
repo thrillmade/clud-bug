@@ -105,7 +105,8 @@ Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn
 
 - **When an agent finishes** (`SubagentStop`, `clud-bug hook agent-finished`): saves the answer if its brief had a review number. Otherwise it does nothing.
 - **Before a merge or a push** (`PreToolUse` on `Bash` and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. A folder it can't tell matters only when the command starts in a switched-on repository.
-  - It reads a variable that the same command set to plain text, `$(cat <<'EOF' ...)` included.
+  - It reads a variable or an array that the same command set to plain text, `$(cat <<'EOF' ...)` included, and drops one set to nothing. It reads what a test, arithmetic, an array, a `case` pattern, or an unquoted heredoc substitutes.
+  - Where the command says push or merge and it can't tell where a `[[ ]]`, an array, or a `case` pattern ends, it is refused.
   - Where the command says push or merge, a program that is all 1 variable it can't read, such as `$CMD` or `eval "$CMD"`, is refused.
   - A GraphQL query it can't read in full passes only if what it can read shows a query, or a mutation with its field written out.
   - For a merge in another repository it asks GitHub, looking at `dev` and at the branch the default branch names. A push to another repository's address isn't judged: it passes without asking.

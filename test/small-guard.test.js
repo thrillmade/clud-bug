@@ -45,6 +45,10 @@ function refuses(w, command, why, more) {
 
 const fill = (command, w) => command.replaceAll('$REPO', w.repo);
 
+/** Every command here that must pass. The last part of this file puts a merge and a push beside each. */
+const DAY = [];
+const everyday = (commands) => (DAY.push(...commands), commands);
+
 describe('a merge of a pull request', () => {
   test.each([
     ['gh pr merge 7', 'use `clud-bug land 7`'],
@@ -83,7 +87,7 @@ describe('a merge of a pull request', () => {
     passes(off, undefined, tool('acme/widget'));
   });
 
-  test.each([
+  test.each(everyday([
     'gh pr view 7',
     'gh pr create --title "merge dev" --body "then gh pr merge"',
     'git commit -m "gh pr merge 7"',
@@ -98,7 +102,7 @@ describe('a merge of a pull request', () => {
     'gh -R other/off pr merge 7',
     'gh -R other/missing pr merge 7',
     'git merge origin/dev',
-  ])('passes: %s', (command) => {
+  ]))('passes: %s', (command) => {
     passes(on, command);
   });
 
@@ -152,7 +156,7 @@ describe('a push', () => {
     refuses(on, command, why);
   });
 
-  test.each([
+  test.each(everyday([
     'git push',
     'git push origin feat',
     'git push -u origin HEAD',
@@ -166,7 +170,7 @@ describe('a push', () => {
     'git checkout a.txt && git push',
     'git log --grep "git push origin dev"',
     'git commit -m "push dev"',
-  ])('passes: %s', (command) => {
+  ]))('passes: %s', (command) => {
     passes(on, command);
   });
 
@@ -201,7 +205,7 @@ describe('a push', () => {
 });
 
 describe('a variable set to plain text earlier in the same command', () => {
-  test.each([
+  test.each(everyday([
     'W=$REPO; cd $W && git push origin feat/x',
     'export W="$REPO" && git -C "${W}" push origin feat/x',
     'B=feat/x; git push origin $B',
@@ -209,7 +213,7 @@ describe('a variable set to plain text earlier in the same command', () => {
     'R=other/off; gh -R $R pr merge 7',
     'R=other/off; GH_REPO=$R gh pr merge 7',
     'R=other/off; gh api -X PUT repos/$R/pulls/7/merge',
-  ])('is followed: %s', (command) => {
+  ]))('is followed: %s', (command) => {
     passes(on, fill(command, on));
   });
 
@@ -264,7 +268,7 @@ describe('a merge or a push held in a variable', () => {
     passes(off, command);
   });
 
-  test.each([
+  test.each(everyday([
     `Q='${reading}'; gh api graphql -f query="$Q"`,
     `Q=${held(reading)}; gh api graphql -f query="$Q"`,
     'gh api graphql -f query="query { repository(name: \\"$NAME\\") { id } }"',
@@ -274,8 +278,78 @@ describe('a merge or a push held in a variable', () => {
     `$LINTER src && gh api graphql -f query="${reading}"`,
     'eval "$(ssh-agent -s)" && git push origin feat',
     '"$PWD/scripts/check.sh" && git push origin feat',
-  ])('passes: %j', (command) => {
+  ]))('passes: %j', (command) => {
     passes(on, command);
+  });
+});
+
+describe('everyday commands around a push', () => {
+  const says = 'This calls mergePullRequest twice';
+  const comment = 'mutation($body: String!) { addComment(input: {subjectId: "x", body: $body}) { clientMutationId } }';
+  const held = (text) => `$(cat <<'EOF'\n${text}\nEOF\n)`;
+
+  test.each(everyday([
+    // A variable that isn't a program.
+    '[[ -n "$A" && "$B" == x ]] && git push origin feat',
+    'if [[ -n "$A" || "$B" =~ ^(a|b)$ ]]; then git push origin feat; fi',
+    'N=$(git rev-list --count HEAD); echo $(( $N + 1 )); git push origin feat',
+    '(( $N > 0 )) && git push origin feat',
+    'for ((i=$A; i<$B; i++)); do echo "$i"; done; git push origin feat',
+    'ARGS=( "$X" ); git push origin feat',
+    'files=(\n  "$A" # the first\n  "$B"\n); git push origin feat',
+    'case "$1" in "$A"|b) echo x ;; *) echo "$2" ;; esac; git push origin feat',
+    'case $X in\n  "$A") echo a\n  ;;\nesac\ngit push origin feat',
+    // A variable set to nothing is dropped.
+    'SUDO=""; $SUDO git push origin feat',
+    'SUDO="  "; $SUDO git push origin feat',
+    'EXTRA=; git push $EXTRA origin feat',
+    // Arrays run as a program, and what a wrapper takes before its program.
+    'cmd=(npm test); "${cmd[@]}" && git push origin feat',
+    'cmd=(npm); cmd+=(test "$A"); "${cmd[@]}" && git push origin feat',
+    'timeout "$T" npm test && git push origin feat',
+    'nice -n "$N" npm test && git push origin feat',
+    'sudo -u "$WHO" npm test && git push origin feat',
+    // The merge names count only in the query.
+    `BODY="${says}"; gh api graphql -f query='${comment}' -f body="$BODY" && git push origin feat`,
+    `gh api graphql -f query='${comment}' -f body="${held(says)}"`,
+    `gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "${says}"}) { clientMutationId } }'`,
+    // The rest of a day's work.
+    'for f in src/*.ts; do wc -l "$f"; done; git push origin feat',
+    'git diff --name-only | while read -r f; do echo "$f"; done; git push origin feat',
+    'f() { echo "$1"; }; f "$A" && git push origin feat',
+    '[ -n "$A" ] && test "$B" = x || git push origin feat',
+    'echo $((1 + 2)) ${#A} "${list[@]}"; git push origin feat',
+    'git commit -m "$(cat <<\'EOF\'\nmerge dev, then push\nEOF\n)" && git push origin feat',
+    'git ls-files | xargs -n 1 echo && git push origin feat',
+    'FOO="$BAR" BAZ=1 npm test && git push origin feat',
+    'git push origin feat 2>&1 | tail -3; echo "exit=${PIPESTATUS[0]}"',
+  ]))('passes: %j', (command) => {
+    passes(on, command);
+  });
+
+  test.each([
+    ['[[ -n "$A" ]] && git push origin dev', 'moves dev'],
+    ['[[ -n "$(git push origin dev)" ]]', 'moves dev'],
+    ['echo $(( $(git push origin dev) + 1 ))', 'moves dev'],
+    ['((git push origin dev) && true)', 'moves dev'],
+    ['ARGS=( $(gh pr merge 7) )', 'land 7'],
+    ['case "$1" in a) git push origin dev ;; esac', 'moves dev'],
+    ['case "$1" in a) echo ;; b) git push origin dev\nesac', 'moves dev'],
+    ['case "$1" in a) echo ;; esac; git push origin dev', 'moves dev'],
+    ['echo "[[" && git push origin dev', 'moves dev'],
+    ['SUDO=""; $SUDO git push origin dev', 'moves dev'],
+    ['A=; B=" "; $A $B git push origin dev', 'moves dev'],
+    ['EXTRA=; git push $EXTRA origin dev', 'moves dev'],
+    ['cmd=(git push origin dev); "${cmd[@]}"', 'moves dev'],
+    ['cmd=(git push); cmd+=(origin dev); "${cmd[@]}"', 'moves dev'],
+    ['cmd=(git push origin "$B"); "${cmd[@]}"', 'which branch'],
+    ['"${cmd[@]}" && git push origin feat', "can't tell what runs"],
+    ['timeout "$T" git push origin dev', 'moves dev'],
+    ['timeout 30 "$CMD" && git push origin feat', "can't tell what runs"],
+    ['sudo -n "$CMD" && git push origin feat', "can't tell what runs"],
+    [`Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; gh api graphql -f "query=$Q"`, 'use `clud-bug land'],
+  ])('is refused: %j', (command, why) => {
+    refuses(on, command, why);
   });
 });
 
@@ -469,5 +543,168 @@ describe('the hook', () => {
     commit(w.repo, { [SETTINGS]: '{ nope' });
     git(w.repo, 'push', '-q', 'origin', 'dev');
     refuses(w, 'git push origin dev', "can't read .claude/skills/.clud-bug.json on dev");
+  });
+});
+
+/** More of a day's work, around a push to a branch that isn't the landing branch. */
+everyday([
+  'git push -u origin feat',
+  'git add -A && git commit -m "Merge the two lists" && git push origin feat',
+  'git commit -F - <<\'M\'\nFix merge order\n\n$(this is text) and `gh pr merge 3`\nM\ngit push origin feat',
+  'case "$1" in push) echo push;; *) echo no;; esac',
+  'if [ "$(git status --short)" = "" ]; then git push origin feat; fi',
+  'if [[ -f a && -f b ]]; then git push origin feat; fi',
+  'gh pr view 7 --json mergeable,mergeStateStatus -q .mergeable',
+  'gh pr list --state merged --limit 5',
+  'git log --merges --oneline | head -5',
+  'git push origin feat 2>&1 | tail -3',
+  'GIT_SSH_COMMAND="ssh -v" git push origin feat',
+  'git push --force-with-lease origin feat',
+  'Q=\'query { repository(owner:"a",name:"b") { mergeCommitAllowed } }\'; gh api graphql -f query="$Q"',
+  'echo "git push origin dev"',
+  'grep -rn "gh pr merge" docs/',
+  'git push origin HEAD:feat',
+  'git push origin feat:refs/heads/feat',
+  'npm run push-docs',
+  'i=0; while (( i < 3 )); do i=$((i+1)); done; git push origin feat',
+  'files=(a b c); for f in "${files[@]}"; do echo $f; done; git push origin feat',
+  'git push --tags --dry-run',
+  'gh pr create --base dev --title "Merge x" --body "$(cat <<\'EOF\'\nThis will push and merge; run gh pr merge 7 later\nEOF\n)"',
+  'for f in $(git ls-files); do [ -f "$f" ] && wc -l "$f"; done; git push origin feat',
+  'for f in "${FILES[@]}"; do bash "$f"; done; git push origin feat',
+  'while IFS= read -r line; do echo "$line"; done < list.txt; git push origin feat',
+  'case "$(uname)" in Darwin*) echo mac ;; Linux*) echo linux ;; esac; git push origin feat',
+  'case $1 in -h|--help) usage ;; *) git push origin feat ;; esac',
+  'run() { echo "+ $*"; "$@"; }; run npm test && git push origin feat',
+  'declare -a args=(--force-with-lease); git push "${args[@]}" origin feat',
+  'args=(); git push "${args[@]}" origin feat',
+  '((count++)); echo "$count"; git push origin feat',
+  '[ "$(git branch --show-current)" != dev ] && git push origin feat',
+  'test -d "$DIR" || mkdir -p "$DIR"; git push origin feat',
+  'git commit -F - <<\'EOF\'\nmerge notes\nEOF\ngit push origin feat',
+  'cat > notes.md <<EOF\nmerge $X then push\nEOF\ngit push origin feat',
+  'cat <<EOF\non $(date), merged by ${USER:-$(whoami)}\nEOF\ngit push origin feat',
+  'git diff --name-only origin/dev | xargs -r grep -n TODO || true; git push origin feat',
+  "find . -name '*.ts' -print0 | xargs -0 wc -l; git push origin feat",
+  'FOO="$HOME/x" PATH="$FOO:$PATH" npm test && git push origin feat',
+  'env -u GIT_DIR git push origin feat',
+  'timeout 600 npm test && git push origin feat',
+  "set -euo pipefail; trap 'rm -rf \"$tmp\"' EXIT; tmp=$(mktemp -d); git push origin feat",
+  '"$tmp/run.sh"; npm test 2>&1 | tail -5; echo "${PIPESTATUS[0]}"; git push origin feat',
+  'diff <(sort a) <(sort b); git push origin feat',
+  'while read -r f; do echo "$f"; done < <(git ls-files); git push origin feat',
+  'source ~/.nvm/nvm.sh && nvm use && git push origin feat',
+  'VERSION=$(node -p "require(\'./package.json\').version"); echo "v${VERSION:-none}" "${#arr[@]}"; git push origin feat',
+  'git fetch origin && git merge origin/dev && git push origin feat',
+  'gh api "repos/$OWNER/$REPO/pulls/7/comments" --jq \'.[].body\'; git push origin feat',
+  'GIT=git; $GIT push origin feat',
+  '${EDITOR:-true} notes; git push origin feat',
+  '! grep -q TODO src && git push origin feat',
+  'until curl -sf "$URL"; do sleep 1; done; git push origin feat',
+  'echo "merge: $((10#$a + 1))"; git push origin feat',
+  '( cd site && npm ci ) && git push origin feat',
+  "python3 - <<'PY'\nprint(\"merge\", \"$x\")\nPY\ngit push origin feat",
+]);
+
+/** Tests and sums a line may open with. Each is paired as a condition too. */
+const CONDITIONS = [
+  '[[ -n "$A" ]]',
+  '[[ -f a && -f b ]]',
+  '[[ -n "$A" || ( -n "$B" && ! -d c ) ]]',
+  '[[ a =~ (b|c) ]]',
+  '! [[ $A < $B ]]',
+  '[ -f a ]',
+  '(( 1 > 0 ))',
+  'case x in x) true ;; esac',
+  'x=(a "b)" c)',
+];
+
+/** `command`, then `then`, in each way that a line puts 1 command after another. */
+function after(command, then) {
+  // Nothing can follow a comment or the end of a heredoc on its own line.
+  const open = !/(^|\s)#[^'"\n]*$/.test(command) && !(/<</.test(command) && /\n\w+$/.test(command));
+  return [
+    `${command}\n${then}`,
+    `if true; then ${command}\n${then}\nfi`,
+    ...(open ? [`${command}; ${then}`, `${command} && ${then}`, `if true; then ${command}; ${then}; fi`] : []),
+  ];
+}
+
+/** What the hook refuses each command with, or null. All in 1 process, since there are thousands. */
+function judge(commands) {
+  const script = `
+    import { decide } from ${JSON.stringify(new URL('../dist/guard.js', import.meta.url).href)};
+    let input = '';
+    for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
+    console.log(JSON.stringify(JSON.parse(input).map((command) => {
+      try {
+        decide(JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: process.cwd() }));
+        return null;
+      } catch (e) {
+        return e.message;
+      }
+    })));`;
+  const options = { cwd: on.repo, env: on.env, input: JSON.stringify(commands), encoding: 'utf8', maxBuffer: 1 << 26 };
+  const r = spawnSync('node', ['--input-type=module', '-e', script], options);
+  expect(r.status, r.stderr).toBe(0);
+  return JSON.parse(r.stdout);
+}
+
+describe('a merge or a push beside anything a day holds', () => {
+  vi.setConfig({ testTimeout: 900_000 });
+  const all = () => [...new Set(DAY)].map((c) => fill(c, on));
+  /** The pairs that weren't refused for what they should be. */
+  const missed = (pairs) => {
+    const said = judge(pairs.map((p) => p[0]));
+    return pairs.flatMap(([command, why], i) => (why.test(said[i] ?? '') ? [] : [`${JSON.stringify(command)} -> ${said[i]}`]));
+  };
+  const lands = [['git push origin dev', /moves dev|can't tell what runs/], ['gh pr merge 7', /land 7|can't tell what runs/]];
+
+  test('every everyday command passes alone', () => {
+    const commands = [...all(), ...CONDITIONS];
+    const said = judge(commands);
+    expect(commands.flatMap((c, i) => (said[i] === null ? [] : [`${JSON.stringify(c)} -> ${said[i]}`]))).toEqual([]);
+  });
+
+  test.each(lands)('%s is refused after each of them', (then, why) => {
+    expect(missed(all().flatMap((c) => after(c, then).map((p) => [p, why])))).toEqual([]);
+  });
+
+  test.each(lands)('%s is refused after, and under, each test or sum', (then, why) => {
+    const under = (c) => [...after(c, then), `${c} || ${then}`, `if ${c}; then ${then}; fi`, `while ${c}; do ${then}; done`];
+    expect(missed(CONDITIONS.flatMap((c) => under(c).map((p) => [p, why])))).toEqual([]);
+  });
+
+  // Whatever the reader steps over, what runs inside it is read.
+  test.each(['git push origin dev', 'gh pr merge 7'])('%s is refused inside anything', (then) => {
+    const inside = [
+      `[[ -n "$(${then})" ]]`,
+      `[[ -n x && $(${then}) ]]`,
+      `echo $(( $(${then}; echo 1) + 1 ))`,
+      `(( $(${then}; echo 1) ))`,
+      `x=( a $(${then}) )`,
+      `x=( <(${then}) )`,
+      `case $(${then}) in a) ;; esac`,
+      `case x in $(${then})) ;; esac`,
+      `echo "$(case x in x) ${then};; esac)"`,
+      `echo "$([[ -n x ]] && ${then})"`,
+      `echo "\${x:-$(${then})}"`,
+      `echo \${x:-\${y:-\`${then}\`}}`,
+      `diff <(${then}) /dev/null`,
+      `tee >(${then}) < a`,
+      `cat <<EOF\n$(${then})\nEOF`,
+      `cat <<EOF > notes\nsee \`${then}\`\nEOF`,
+    ];
+    const why = then.startsWith('git') ? /moves dev/ : /land 7/;
+    expect(missed(inside.map((c) => [c, why]))).toEqual([]);
+  });
+
+  test.each([
+    '[[ -n $a\ngit push origin feat # ]]',
+    'x=( a b\ngit push origin feat',
+    'case x in git push origin feat # esac',
+  ])('is refused where what is stepped over never ends: %j', (command) => {
+    refuses(on, command, "can't tell where");
+    passes(off, command);
   });
 });
