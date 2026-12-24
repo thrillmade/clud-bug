@@ -1,6 +1,7 @@
 // The files under <git common dir>/clud-bug/: each brief, each answer, and why an answer didn't count.
 
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -86,17 +87,16 @@ function readJson<T>(path: string): T | null {
   }
 }
 
-/** Writes the whole file or nothing. With `keep`, an existing file wins and this returns false. */
-export function write(dir: string, name: string, value: unknown, keep: boolean): boolean {
+/** Writes the whole file or nothing. An existing file wins, and this returns false. */
+export function write(dir: string, name: string, value: unknown): boolean {
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${name}.${process.pid}`);
   writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
   try {
-    if (keep) linkSync(tmp, join(dir, name));
-    else renameSync(tmp, join(dir, name));
+    linkSync(tmp, join(dir, name));
     return true;
   } catch (e) {
-    if (keep && (e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw e;
   } finally {
     rmSync(tmp, { force: true });
@@ -195,74 +195,13 @@ export function parseAnswer(report: string, brief: Brief): Answer {
   return { not_checked, findings: findings as Finding[], reason: why, earlier: rows };
 }
 
-const flat = (s: string) => s.replace(/(\\[nrt]|\s)+/g, ' ');
-const same = (f: Finding) => JSON.stringify([f.file, f.line, flat(f.breaks)]);
-
 /**
- * The blocking findings in a text that may be broken in any way. A finding is an object that says it blocks,
- * or says what breaks, doesn't say it doesn't, and has no "status" (that is a row about an earlier one).
- * If the text says something blocks more often than that was read, the text itself is 1 more finding.
- * `answered` are the findings of a readable answer: sent again there, one is not counted twice.
+ * Whether a refused answer's text says something blocks. When in doubt it does: all it takes is the word,
+ * once every well-formed "blocks": false is set aside. Holding too much costs 1 look.
  */
-export function findingsIn(text: string, answered: Finding[] = []): Finding[] {
-  const found: Finding[] = [];
-  let read = 0; // how many of them say in so many words that they block
-  const take = (span: string) => {
-    let f: Record<string, unknown>;
-    try {
-      f = JSON.parse(span);
-    } catch {
-      return;
-    }
-    const b = f['blocks'];
-    const says = typeof b === 'string' || typeof b === 'boolean' ? String(b).toLowerCase() : '';
-    if (says !== 'true' && (says === 'false' || !isText(f['breaks']) || f['status'] !== undefined)) return;
-    if (says === 'true') read++;
-    found.push({
-      file: isText(f['file']) ? f['file'] : '?',
-      line: Number.isInteger(f['line']) ? (f['line'] as number) : null,
-      breaks: isText(f['breaks']) ? f['breaks'] : span.slice(0, 1000),
-      sure: isText(f['sure']) ? f['sure'] : 'unknown',
-      blocks: true,
-    });
-  };
+export const saysBlocks = (text: string) => /block/i.test(text.replace(/["']blocks["']\s*:\s*["']?false["']?\s*(?=[,}\]])/gi, ''));
 
-  // Each {...} whose braces match, strings skipped, at any depth. A brace met inside a string gets its own pass.
-  const opened = new Uint8Array(text.length);
-  // Bounds the work on a hostile text. What this misses is still counted below.
-  let left = 30 * text.length;
-  for (let at = text.indexOf('{'); at >= 0 && left > 0; at = text.indexOf('{', at + 1)) {
-    if (opened[at]) continue;
-    const open: number[] = [];
-    for (let i = at, quoted = false; i < text.length && left > 0; i++, left--) {
-      const c = text[i];
-      if (quoted) {
-        if (c === '\\') i++;
-        else quoted = c !== '"';
-      } else if (c === '"') quoted = true;
-      else if (c === '{') {
-        open.push(i);
-        opened[i] = 1;
-      } else if (c === '}') {
-        const span = text.slice(open.pop()!, i + 1);
-        left -= span.length;
-        take(span);
-        if (!open.length) break;
-      }
-    }
-  }
-
-  const known = new Set(answered.filter((f) => f.blocks).map(same));
-  const again = found.map(same);
-  const whole = flat(text);
-  read += answered.filter((f) => f.blocks && !again.includes(same(f)) && whole.includes(flat(JSON.stringify(f.breaks)))).length;
-  const said = [...text.matchAll(/["']blocks["']\s*:\s*["']?true\b/gi)];
-  if (said.length > read) {
-    const part = text.slice(Math.max(0, said[0]!.index - 600)).slice(0, 1000);
-    found.push({ file: '?', line: null, breaks: `clud-bug couldn't read all of a refused answer, which says something blocks: ${part}`, sure: 'unknown', blocks: true });
-  }
-  return [...new Map(found.map((f) => [same(f), f])).values()].filter((f) => !known.has(same(f)));
-}
+export const hashOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 /** A saved refused answer, or null where there is none or the file is damaged. */
 export function readRefused(path: string): Saved | null {
@@ -274,17 +213,25 @@ export function readRefused(path: string): Saved | null {
   }
 }
 
-/** The blocking findings of a review's refused answers. A damaged file is held as 1, so only its own change waits. */
+/**
+ * 1 open item for each of a review's refused answers that says something blocks, named by its review number
+ * and a hash of its whole text. Nothing is read out of the text. A damaged file is 1 item too.
+ */
 export function refusedIn(repo: string, id: string): Finding[] {
   const dir = recordDir(repo);
-  const pattern = new RegExp(`^(${reviewOf(id)}-\\d+)(\\.damaged)?\\.refused\\.json$`);
+  const pattern = new RegExp(`^(${reviewOf(id)}-\\d+)(\\.\\w+)?\\.refused\\.json$`);
   return readdirSync(dir).flatMap((name) => {
     const number = pattern.exec(name)?.[1];
     if (!number) return [];
-    const path = join(dir, name);
+    // The same words from every worktree, or a look couldn't close it.
+    const path = realpathSync(join(dir, name));
+    const held = (breaks: string) => [{ file: '?', line: null, breaks, sure: 'unknown', blocks: true }];
     const saved = readRefused(path);
-    if (!saved) return [{ file: '?', line: null, breaks: `clud-bug can't read ${path}, which may have held a finding. Read it; if nothing in it blocks, delete it.`, sure: 'unknown', blocks: true }];
-    return findingsIn(saved.report ?? '', readJson<Saved>(join(dir, `${number}.answer.json`))?.answer?.findings);
+    if (!saved) return held(`clud-bug can't read ${path}, which may have held a finding. Read it; if nothing in it blocks, delete it.`);
+    const text = saved.report ?? '';
+    if (!saysBlocks(text)) return [];
+    const named = `refused answer ${number} ${hashOf(text)} says something blocks`;
+    return held(text.length > 4000 ? `${named}. It is too long to show here; read all of it in ${path}` : `${named}: ${text}`);
   });
 }
 

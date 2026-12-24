@@ -708,9 +708,12 @@ test('after only the fix commit is amended, the first finding is open again', ()
   refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review ${head} --after ${id}`]);
 });
 
-describe('a blocking finding in an answer that is refused', () => {
+describe('a refused answer that says something blocks', () => {
   const json = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
   const whole = (more) => (n) => json({ review: n, not_checked: [], findings: [bug], ...more });
+  const broken = '{"file":"c.js","line":9,"breaks":"deletes every row","sure":"certain","blocks":true,}';
+  const withBroken = (notChecked, ...findings) => (n) =>
+    `\`\`\`json\n{"review":"${n}","not_checked":${JSON.stringify(notChecked)},"findings":[${[...findings.map((f) => JSON.stringify(f)), broken].join(',')}]}\n\`\`\``;
   const open = (report) => {
     const w = world();
     change(w);
@@ -718,79 +721,146 @@ describe('a blocking finding in an answer that is refused', () => {
     answer(w, r.briefs[0], report, 'first');
     return { w, ...r };
   };
+  const item = (number) => new RegExp(`\\? refused answer ${number} [0-9a-f]{12} says something blocks`, 'g');
+  const looks = (out) => out.slice(out.indexOf('[clud-bug review ')).trim();
+  const rows = (brief) => brief.split('Earlier findings. Answer each one:')[1].split('\nEnd your')[0].trim().split('\n');
+  /** A look after `id` answers every earlier finding with `status`; returns its brief. */
+  function close(w, id, status = 'fixed') {
+    const r = run(w, 'review', 'HEAD', '--after', id);
+    expect(r.status, r.stderr).toBe(0);
+    const brief = looks(r.stdout);
+    answer(w, brief, { earlier: rows(brief).map((_, i) => ({ n: i + 1, status, why: 'looked' })) });
+    return brief;
+  }
+
+  test.each([
+    ['a brace in a string, then a finding that does not parse', withBroken(['the "{" case'], bug)],
+    ['2 long findings before one that does not parse', withBroken([], { ...bug, breaks: 'y'.repeat(700) }, { ...bug, breaks: 'z'.repeat(700) })],
+  ])('is shown whole, and 1 look closes it: %s', (_, report) => {
+    const { w, id, numbers } = open(report);
+    reviewed(w);
+    const refused = refuses(w, ['deletes every row', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+    expect(refused.match(item(numbers[0]))).toHaveLength(1);
+    const brief = close(w, id);
+    expect(rows(brief)).toHaveLength(1);
+    expect(brief).toContain('deletes every row');
+    lands(w);
+  });
+
+  test('is not closed by a look at an earlier, shorter one from the same agent', () => {
+    const { w, id, briefs } = open(() => `{"file":"a.js","breaks":"typo","blocks":true,}\n${'x'.repeat(1200)}`);
+    reviewed(w);
+    close(w, id, 'not real');
+    answer(w, briefs[0], () => broken, 'first');
+    refuses(w, 'deletes every row');
+  });
+
+  test('stays closed when the agent then says something that blocks nothing', () => {
+    const { w, id, briefs } = open(() => '{"file":"a.js","breaks":"typo","blocks":true,}');
+    reviewed(w);
+    close(w, id, 'not real');
+    answer(w, briefs[0], () => 'Thanks.', 'first');
+    lands(w);
+  });
+
+  test('is held when it mentions an answered finding, also after GitHub merged', () => {
+    const w = world();
+    change(w);
+    const { briefs, id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    change(w, { 'b.txt': 'fixed\n' });
+    reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    answer(w, briefs[0], () => `The "wrong total" finding is fixed. New:\n${broken}`, `agent-${id}-1`);
+    refuses(w, 'deletes every row');
+    // Merged with GitHub's button instead: no note is written, and check still lists the commit.
+    const head = git(w.repo, 'rev-parse', 'HEAD');
+    expect(spawnSync('gh', ['pr', 'merge', '1', '--squash', '--match-head-commit', head], { env: w.env }).status).toBe(0);
+    expect(run(w, 'land', '1').stderr).toContain('deletes every row');
+    expect(run(w, 'check').stdout).toContain('merge 1');
+  });
+
+  test('2 in a row are 2 items, and the same text twice is 1', () => {
+    const { w, id, briefs, numbers } = open(() => broken);
+    answer(w, briefs[0], () => broken, 'first');
+    answer(w, briefs[0], () => broken.replace('every row', 'one row'), 'first');
+    reviewed(w);
+    const refused = refuses(w, ['deletes every row', 'deletes one row']);
+    expect(new Set(refused.match(item(numbers[0]))).size).toBe(2);
+    const brief = close(w, id);
+    expect(rows(brief)).toHaveLength(2);
+    lands(w);
+  });
 
   test.each([
     ['has a key we do not know', whole({ severity: 'high' })],
     ['has words after the block', (n) => `${whole()(n)}\nThat is all.`],
-    ['has a finding that nests an object', whole({ findings: [{ ...bug, extra: {} }] })],
-    ['has a block that does not parse', (n) => `\`\`\`json\n{"review": "${n}", "findings": [${JSON.stringify(bug)},]}\n\`\`\``],
-    ['has no block', () => `I found ${JSON.stringify(bug)} here.`],
+    ['has single quotes', () => "{'breaks': 'wrong total', 'blocks': True}"],
+    ['has no quotes', () => 'blocks: true, wrong total'],
+    ['has curly quotes', () => '{“breaks”: “wrong total”, “blocks”: true}'],
+    ['is JSON inside a string', () => JSON.stringify(JSON.stringify(bug))],
+    ['is prose', () => 'This BLOCKS landing: wrong total.'],
+    ['says "blocks" is not false', () => '{"breaks": "wrong total", "blocks": falsely}'],
   ])('stays open after a clean review: the answer %s', (_, report) => {
-    const { w, id } = open(report);
+    const { w, id, numbers } = open(report);
     reviewed(w);
-    const refused = refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+    const refused = refuses(w, ['wrong total', `Next: clud-bug review HEAD --after ${id}`]);
+    expect(refused.match(item(numbers[0]))).toHaveLength(1);
     const [out] = runPrinted(w, refused);
-    const look = out.slice(out.indexOf('[clud-bug review ')).trim();
-    expect(look).toContain('1. b.txt:1 wrong total (certain; blocks)');
-    answer(w, look, { earlier: [{ n: 1, status: 'not real', why: 'the total is right' }] });
+    expect(looks(out)).toMatch(item(numbers[0]));
+    answer(w, looks(out), { earlier: [{ n: 1, status: 'not real', why: 'the total is right' }] });
     lands(w);
   });
 
-  test('is held whole when the finding itself does not parse', () => {
-    const { w } = open((n) => `\`\`\`json\n{"review": "${n}", "findings": [{"breaks": "wrong total", "blocks": true,}]}\n\`\`\``);
-    reviewed(w);
-    refuses(w, ["blocking finding still open: ? clud-bug couldn't read all of a refused answer", 'wrong total']);
-  });
-
   test('stays open for a later commit with a clean review, until the owner lets it through', () => {
-    const { w } = open(whole({ severity: 'high' }));
+    const { w, numbers } = open(whole({ severity: 'high' }));
     change(w, { 'c.txt': 'x\n' });
     reviewed(w);
-    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
+    refuses(w, 'wrong total');
     lands(w, '1', '--owner', 'ship it');
-    expect(note(w, devTip(w))).toMatchObject({ owner: 'ship it', let_through: [bug] });
+    const kept = note(w, devTip(w));
+    expect(kept.owner).toBe('ship it');
+    expect(kept.let_through[0].breaks).toMatch(new RegExp(`^refused answer ${numbers[0]} .*wrong total`, 's'));
   });
 
-  test.each([
-    ['a readable answer that leaves it out', {}],
-    ['another refused answer', () => 'Never mind.'],
-  ])('stays open after the same agent sends %s', (_, more) => {
-    const { w, briefs } = open(whole({ severity: 'high' }));
-    answer(w, briefs[0], more, 'first');
-    reviewed(w);
-    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
-  });
-
-  test('is shown when its parts have the wrong shape', () => {
-    const { w } = open(whole({ findings: [{ file: 5, line: 'ten', description: 'drops a row', blocks: 'true' }] }));
-    reviewed(w);
-    expect(refuses(w, 'blocking finding still open: ? ')).toContain('drops a row');
-  });
-
-  test('stays 1 finding when the same agent sends it again, readable', () => {
-    const { w, briefs } = open(whole({ severity: 'high' }));
-    answer(w, briefs[0], { findings: [{ blocks: true, sure: 'certain', breaks: 'wrong total', line: 1, file: 'b.txt' }] }, 'first');
-    expect(refuses(w, 'wrong total').match(/wrong total/g)).toHaveLength(1);
+  test('is still its own item when a readable answer sends the finding again', () => {
+    const { w, id, briefs } = open(whole({ severity: 'high' }));
+    answer(w, briefs[0], { findings: [bug] }, 'first');
+    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', 'says something blocks']);
+    change(w, { 'b.txt': 'fixed\n' });
+    expect(rows(close(w, id))).toHaveLength(2);
+    lands(w);
   });
 
   test('is kept when it comes after a readable answer', () => {
     const { w, briefs, numbers } = open({});
     answer(w, briefs[0], whole({ severity: 'high' }), 'first');
-    const r = run(w, 'review', 'HEAD');
-    expect(r.stderr).toContain(`the answer for ${numbers[0]} doesn't count`);
-    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
+    expect(run(w, 'review', 'HEAD').stderr).toContain(`the answer for ${numbers[0]} doesn't count`);
+    expect(refuses(w, 'wrong total').match(item(numbers[0]))).toHaveLength(1);
   });
 
-  test.each([['cut off', '{"number": "cb'], ['without a report', '{}']])('a saved refused answer that is %s only holds its own change, and names the file', (_, damage) => {
+  test('that is very long is named by its path, and one that quotes the brief can still be looked at', () => {
+    const { w, id, briefs, numbers } = open(() => 'x');
+    answer(w, briefs[0], () => `${briefs[0]}\nThis blocks landing.`, 'first');
+    answer(w, briefs[0], () => `${'x'.repeat(5_000_000)} "blocks": true`, 'first');
+    reviewed(w);
+    refuses(w, 'too long to show here; read all of it in ');
+    const brief = close(w, id);
+    expect(rows(brief)).toHaveLength(2);
+    const [, path] = /read all of it in (\S+\.refused\.json)/.exec(brief);
+    expect(readFileSync(path, 'utf8')).toContain('xxxxx \\"blocks\\": true');
+    expect(path).toContain(numbers[0]);
+    lands(w);
+  });
+
+  test.each([['cut off', '{"number": "cb'], ['without a report', '{}']])('a saved one that is %s only holds its own change, and names the file', (_, damage) => {
     const { w, briefs, numbers } = open(() => 'All good.');
     const file = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.refused.json`);
     writeFileSync(file, damage);
     reviewed(w);
     refuses(w, ['blocking finding still open: ?', file, 'delete it']);
-    // The next answer for that number is saved, and the damaged file is kept aside.
+    // The next answer for that number is saved beside it, and the damaged file is left as it is.
     answer(w, briefs[0], whole({ severity: 'high' }), 'first');
-    const aside = file.replace('.refused.json', '.damaged.refused.json');
-    refuses(w, ['b.txt:1 wrong total', aside]);
+    refuses(w, ['wrong total', file]);
+    expect(readFileSync(file, 'utf8')).toBe(damage);
     // Another change is not held by it.
     git(w.repo, 'checkout', '-qB', 'feat', 'origin/dev');
     commit(w.repo, { 'z.txt': 'z\n' });

@@ -50,7 +50,7 @@ The first reviewer looks for anything that could break, whether the docs still m
 
 ## What gets saved
 
-While work is open, each brief and each answer is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes them as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
+While work is open, each brief and each answer, refused ones included, is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes them as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
 
 | Field | What it holds |
 |---|---|
@@ -66,7 +66,9 @@ While work is open, each brief and each answer is 1 file in the repository's git
 
 An answer that is missing, can't be read, or says a part couldn't be checked is `not reviewed`. That means a part of the change the reviewer couldn't read or check, not a test it would have run somewhere else; that belongs in how sure it is.
 
-A blocking finding written in a refused answer is still held, whatever the agent sends next, and also when it comes after a readable answer. It is read from any `{...}` in the report, at any depth, that is valid JSON and either says it blocks, or says what `breaks`, doesn't say it doesn't block, and has no `status`. If the report says `"blocks": true` more often than that, its text is held as 1 more finding. A finding sent again, unchanged, in a readable answer counts once. An answer with none is simply replaced by a fresh review. A saved refused answer that is damaged holds its own change until the file it names is deleted, or a look or the owner clears it.
+Each refused answer is kept as a file of its own, and none is replaced. Findings are never read out of one. If its text says something blocks, the whole answer is 1 open item, named by its review number and a hash of its text, until a look answers for it or the owner lets it through. A look's brief carries the whole text, or the path to it when it is over 4,000 characters. A later readable answer doesn't close it, so a finding sent again shows twice, and 1 look answers for both.
+
+The text says something blocks when the word "block" is left in it, in any case, after every well-formed `"blocks": false` is set aside. A refused answer without it is simply replaced by a fresh review. A damaged refused file is 1 open item too, which also goes once the file it names is deleted.
 
 ## Landing
 

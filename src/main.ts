@@ -159,7 +159,7 @@ function review(argv: string[]): void {
   for (const line of recent.slice(-10)) console.error(`clud-bug: ${line}`);
   const dir = recordDir(repo);
   for (const b of briefs) {
-    if (!write(dir, `${b.number}.brief.json`, b, true)) throw new Error(`review number ${b.number} is taken; run it again`);
+    if (!write(dir, `${b.number}.brief.json`, b)) throw new Error(`review number ${b.number} is taken; run it again`);
   }
   console.log(briefs.map((b, i) => `===== brief ${i + 1} of ${briefs.length}: send it whole to its own \`reviewer\` agent =====\n${b.text}`).join('\n\n'));
 }
