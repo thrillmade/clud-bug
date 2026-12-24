@@ -13,6 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
+## 2026-12
+
+- **2026-12-24** — Update Next.js to 16.4.6 in the site *(promote/next-security)* — [decisions-branches/promote__next-security.md](decisions-branches/promote__next-security.md)
+
 ## 2026-09 (3 decisions)
 
 - **2026-09-15** — logmind-self-update.yml notifies on failure (#333) *(fix/333-self-update-failure-notice)* — [decisions-branches/fix__333-self-update-failure-notice.md](decisions-branches/fix__333-self-update-failure-notice.md)
