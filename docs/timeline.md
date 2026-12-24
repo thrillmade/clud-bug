@@ -13,10 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12 (5 decisions)
+## 2026-12 (6 decisions)
 
-- **2026-12-24** — The old clud-bug is out: 2.0.0 is the small local tool *(feat/old-parts-out)* — [decisions-branches/feat__old-parts-out.md](decisions-branches/feat__old-parts-out.md)
-- *... 3 more decisions ...*
+- **2026-12-24** — Update Next.js to 16.4.6 in the site *(fix/next-security)* — [decisions-branches/fix__next-security.md](decisions-branches/fix__next-security.md)
+- *... 4 more decisions ...*
 - **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
 ## 2026-09 (18 decisions)
