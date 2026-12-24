@@ -50,7 +50,7 @@ The first reviewer looks for anything that could break, whether the docs still m
 
 ## What gets saved
 
-While work is open, each brief and each answer, refused ones included, is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes them as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
+While work is open, each brief and each answer, refused ones included, is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes each brief with its answer as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. A refused answer is in the note only where that reviewer has none that counts, and then the first one; the files stay where they are. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
 
 | Field | What it holds |
 |---|---|

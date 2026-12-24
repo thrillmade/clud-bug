@@ -50,7 +50,6 @@ clud-bug
 │   ├── small-kit.js
 │   ├── small-land.test.js
 │   ├── small-publish.test.js
-│   ├── small-refused.test.js
 │   └── small-review.test.js
 ├── .cursorrules
 ├── .gitattributes
