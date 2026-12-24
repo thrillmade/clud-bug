@@ -22,3 +22,14 @@
 
 ---
 
+## 2026-12-24 01:27 - A blocking finding stays open until its own chain closes it, and land reads every check run
+
+**Reasoning:** Two reviews showed that land could merge past a blocking finding when a later commit got a fresh clean review, and past a failed or queued check that a passing run of the same name hid
+
+**Alternatives considered:** Close a finding when any later review comes back clean: a reviewer who was never told about it can't say it's fixed
+
+**Implications:**
+- land asks gh pr checks as well as the rollup, waits 20 seconds when GitHub lists no checks, and refuses a change that would break the settings file
+
+---
+

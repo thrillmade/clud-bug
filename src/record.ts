@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileS
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { commonDir } from './repo.js';
+import { commonDir, gitOut } from './repo.js';
 
 export interface Finding {
   file: string;
@@ -257,4 +257,28 @@ export function readReview(repo: string, id: string): Review | null {
     findings: [...stillOpen, ...reviewers.flatMap((r) => r.answer?.findings ?? [])],
     reason: reviewers[0]?.answer?.reason ?? null,
   };
+}
+
+export interface Open {
+  finding: Finding;
+  /** The review whose chain has to close it. */
+  review: string;
+}
+
+/**
+ * What the reviews of commits in `base`..`head` still hold open, the reviews nearest `head` first.
+ * Only a later look in the same chain that was itself reviewed takes over from a review.
+ */
+export function openIn(repo: string, base: string, head: string): { reviews: Review[]; open: Open[] } {
+  const commits = gitOut(repo, ['rev-list', '--topo-order', `${base}..${head}`]).split('\n');
+  const reviews = listReviews(repo)
+    .filter((r) => commits.includes(r.commit))
+    .sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit));
+  const open = reviews.flatMap((r) => {
+    if (reviews.some((next) => next.after === r.review && next.result !== 'not reviewed')) return [];
+    // One with a gap adds only its own findings: the earlier ones stay with the review it followed.
+    const held = r.result === 'not reviewed' ? r.reviewers.flatMap((w) => w.answer?.findings ?? []) : r.findings;
+    return held.map((finding) => ({ finding, review: r.review }));
+  });
+  return { reviews, open };
 }

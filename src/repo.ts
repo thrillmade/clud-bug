@@ -12,7 +12,12 @@ export interface Settings {
   ref: string;
   since: string | null;
   risky: Record<string, string>;
+  /** The landing branch's own file is broken, and these come from the change that mends it. */
+  repairs?: true;
 }
+
+export const REPAIRS = (lands: string) =>
+  `the settings file on ${lands} can't be read. This change repairs it, so it is judged by the settings in the change.`;
 
 export function git(repo: string, args: string[], input?: string) {
   const env = { ...process.env };
@@ -71,6 +76,25 @@ function parse(text: string | null | undefined): Record<string, unknown> | null 
   }
 }
 
+/** The branches whose own settings name them, leaving out any that already holds `commit`. */
+function naming(repo: string, commit: string, all: Map<string, string>, texts: (string | null)[]): string[] {
+  return [...all.keys()].filter((n, i) => parse(texts[i])?.['lands'] === n && !isAncestor(repo, commit, all.get(n)!));
+}
+
+/** A branch other than `dev` that names itself the landing branch. */
+export function namedBesideDev(repo: string, commit: string): string | undefined {
+  const all = branches(repo);
+  return naming(repo, commit, all, settingsFiles(repo, [...all.values()])).find((n) => !['dev', 'main', 'master'].includes(n));
+}
+
+/** The settings file as `commit` changes it from where it left `ref`, or null: a copy it never touched mends nothing. */
+function changedFile(repo: string, ref: string | undefined, commit: string): string | null {
+  const base = ref ? git(repo, ['merge-base', ref, commit]).out.trim() : '';
+  if (!base) return null;
+  const [before, mine] = settingsFiles(repo, [base, commit]);
+  return mine === before ? null : mine!;
+}
+
 /**
  * The settings that govern `commit`. They come from the branch whose own settings
  * name it, else from `dev`. A branch that already holds the commit is the change
@@ -80,12 +104,19 @@ export function readSettings(repo: string, commit: string): Settings {
   const all = branches(repo);
   const names = [...all.keys()];
   const texts = settingsFiles(repo, names.map((n) => all.get(n)!));
-  const named = names.filter(
-    (n, i) => parse(texts[i])?.['lands'] === n && !git(repo, ['merge-base', '--is-ancestor', commit, all.get(n)!]).ok,
-  );
+  const named = naming(repo, commit, all, texts);
   // A settings file that can't be read might have named its branch, so `dev` is no safe answer.
   const broken = names.filter((n, i) => texts[i] != null && !parse(texts[i]) && !isAncestor(repo, commit, all.get(n)!));
-  if (!named.length && broken.length) throw new Error(`can't read ${SETTINGS_PATH} on ${broken.join(', ')}: it is not a JSON object`);
+  if (!named.length && broken.length) {
+    // The change may be the one that mends the only broken file.
+    const branch = broken.length === 1 ? broken[0]! : '';
+    const mine = changedFile(repo, all.get(branch), commit);
+    const file = parse(mine);
+    if (!file || (file['lands'] ?? 'dev') !== branch || branch === 'main' || branch === 'master') {
+      throw new Error(`can't read ${SETTINGS_PATH} on ${broken.join(', ')}: it is not a JSON object`);
+    }
+    return { ...toSettings(branch, all.get(branch)!, mine), repairs: true };
+  }
   const refused = named.find((n) => n === 'main' || n === 'master');
   if (refused) throw new Error(`the settings on ${refused} name it as the landing branch; main and master are refused`);
   if (named.length > 1) throw new Error(`more than one branch names itself as the landing branch: ${named.join(', ')}`);
@@ -93,7 +124,17 @@ export function readSettings(repo: string, commit: string): Settings {
   const lands = named[0] ?? 'dev';
   const ref = all.get(lands);
   if (!ref) throw new Error(`there is no ${lands} branch, here or on origin, and no other branch's settings name itself`);
-  return toSettings(lands, ref, texts[names.indexOf(lands)]);
+  return mended(lands, ref, texts[names.indexOf(lands)], changedFile(repo, ref, commit));
+}
+
+/** `lands`'s own settings, or, where that file is broken and the change's isn't, the change's. */
+function mended(lands: string, ref: string, theirs: string | null | undefined, mine: string | null | undefined): Settings {
+  try {
+    return toSettings(lands, ref, theirs);
+  } catch (e) {
+    if (!parse(mine) || mine === theirs) throw e;
+  }
+  return { ...toSettings(lands, ref, mine), repairs: true };
 }
 
 /** The settings file's text as the settings of `lands`, the branch it was read from. */
@@ -112,12 +153,30 @@ function toSettings(lands: string, ref: string, text: string | null | undefined)
 }
 
 /** `branch` as a landing branch, by its own settings on origin. Throws when it isn't one. */
-export function settingsOf(repo: string, branch: string): Settings {
+export function settingsOf(repo: string, branch: string, commit?: string): Settings {
   if (branch === 'main' || branch === 'master') throw new Error('main and master are refused');
   const ref = `refs/remotes/origin/${branch}`;
   const [text] = settingsFiles(repo, [ref]);
-  if (branch !== 'dev' && parse(text)?.['lands'] !== branch) throw new Error(`its settings don't name it`);
-  return toSettings(branch, ref, text);
+  const mine = commit ? changedFile(repo, ref, commit) : null;
+  const mends = text != null && !parse(text) && parse(mine)?.['lands'] === branch;
+  if (branch !== 'dev' && parse(text)?.['lands'] !== branch && !mends) throw new Error(`its settings don't name it`);
+  return mended(branch, ref, text, mine);
+}
+
+/** What is wrong with the settings file a change to `lands` leaves behind, or null. */
+export function wrongSettings(repo: string, lands: string, commit: string): string | null {
+  const [text] = settingsFiles(repo, [commit]);
+  if (text == null) return lands === 'dev' ? null : `it removes the file, so ${lands} would stop being the landing branch`;
+  const file = parse(text);
+  if (!file) return 'it is not a JSON object';
+  const named = String(file['lands'] ?? 'dev');
+  if (named !== lands) return `it would name ${named}, not ${lands}, as the landing branch`;
+  try {
+    toSettings(lands, '', text);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }
 
 /** The landing branches that are switched on, as the local clone has them. */

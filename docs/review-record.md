@@ -16,7 +16,7 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
    - Shell commands during a review aren't judged.
    - The brief has to be there whole. The chat may add to it, and what it added is saved too.
    - A readable answer is never replaced or edited; to correct one, ask for a second look. If an answer couldn't be read, the chat can ask the same agent to finish it. A key we don't know, or 2 answer blocks that differ, can't be read.
-4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look; the next fix goes after that one.
+4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one.
 5. `clud-bug land <pull request or branch>` checks the record, then merges.
 
 **A missing reason.** When a change has 20 or more changed lines outside docs and touches no decision file, in a repository that keeps them (`docs/decisions-branches/`), the first brief also asks whether the change says why it was made. Docs are `docs/**` and `*.md` or `*.mdx` files.
@@ -76,9 +76,11 @@ It refuses, with every reason at once and the next command for each:
 - A commit that wasn't reviewed. 1 exception: the landing branch was merged into it afterward, and git makes the same files from that merge by itself.
 - A review whose file list doesn't match the change, worked out again.
 - Fewer reviewers than the change needs by today's settings, or the same agent counted twice.
-- A blocking finding that is still open, whether or not the same commit was reviewed again. `--owner "<their words>"` lets it through, and nothing else, and saves the words.
+- A blocking finding from any review of a commit in the change, until a later look in its own chain says it's fixed. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
 - A missing reason. A second look asks again until an answer says written, or not needed and why.
-- A check on GitHub whose latest run failed or hasn't finished. Skipped is fine.
+- A pull request into `dev` when another branch names itself the landing branch.
+- A change to the settings file that isn't valid or names another landing branch. A broken file on the landing branch is mended this way: the change's settings judge it, with 2 reviewers.
+- A check on GitHub that hasn't finished, or whose latest run for its event didn't pass or skip. When GitHub lists none, `land` looks again after 20 seconds.
 
 It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pull request that changes no files needs no review. Findings that don't block are printed to be filed.
 
@@ -87,18 +89,18 @@ It prints what the hook couldn't save about the reviews it lands. If the note ca
 ## The other 2 commands
 
 - `clud-bug check` lists the commits on the landing branch since `since` that have no record, and who wrote each. It follows first parents, skips commits that change no files, and exits 1 if any are left. This finds work merged with GitHub's button or from another machine.
-- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` and naming what it dropped.
+- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped.
 
 ## Hooks
 
 Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn't put them there itself.
 
 - **When an agent finishes** (`SubagentStop`, `clud-bug hook agent-finished`): saves the answer if its brief had a review number. Otherwise it does nothing.
-- **Before a merge or a push** (`PreToolUse` on `Bash` and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. For another repository it asks GitHub, looking at `dev` and at the branch the default branch names.
+- **Before a merge or a push** (`PreToolUse` on `Bash` and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. A folder it can't tell matters only when the command starts in a switched-on repository. For another repository it asks GitHub, looking at `dev` and at the branch the default branch names.
 
-Paste this into the settings, merged with any hooks already there. `clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.
+This needs clud-bug 2.0.0 or later. Paste this into the settings, merged with any hooks already there. `clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.
 
-The first command starts clud-bug only when the event mentions push or merge, so a missing or broken clud-bug refuses those and nothing else.
+The first command starts clud-bug only when the event mentions push, merge, or graphql, so a missing or broken clud-bug refuses those and nothing else.
 
 ```json
 {
@@ -109,7 +111,7 @@ The first command starts clud-bug only when the event mentions push or merge, so
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/sh -c 'e=$(cat); case $e in *[Pp][Uu][Ss][Hh]*|*[Mm][Ee][Rr][Gg][Ee]*) ;; *) exit 0 ;; esac; printf %s \"$e\" | clud-bug hook before-command; s=$?; [ $s -eq 0 ] && exit 0; [ $s -eq 2 ] || echo \"clud-bug: the check could not run (exit $s), so this merge or push is refused\" >&2; exit 2'",
+            "command": "/bin/sh -c 'e=$(cat); case $e in *[Pp][Uu][Ss][Hh]*|*[Mm][Ee][Rr][Gg][Ee]*|*[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*) ;; *) exit 0 ;; esac; printf %s \"$e\" | clud-bug hook before-command; s=$?; [ $s -eq 0 ] && exit 0; [ $s -eq 2 ] || echo \"clud-bug: the check could not run (exit $s), so this command is refused\" >&2; exit 2'",
             "timeout": 30,
             "onFailure": "block"
           }

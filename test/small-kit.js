@@ -63,7 +63,7 @@ export function world({ settings = {}, base = {} } = {}) {
   mkdirSync(bin);
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec node '${GH}' "$@"\n`);
   chmodSync(join(bin, 'gh'), 0o755);
-  const env = { ...process.env, ...identity, HOME: root, PATH: `${bin}:${process.env.PATH}`, GH_STATE: state };
+  const env = { ...process.env, ...identity, HOME: root, PATH: `${bin}:${process.env.PATH}`, GH_STATE: state, CLUD_BUG_CHECKS_WAIT_MS: '0' };
   delete env.GH_REPO;
   writeFileSync(state, JSON.stringify({ origin, repos: { 'acme/widget': origin }, prs: { 1: { base: 'dev', head: 'feat' } }, calls: [] }));
   return { root, origin, repo, since, state, env };

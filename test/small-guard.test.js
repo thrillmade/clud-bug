@@ -239,6 +239,122 @@ describe('a variable set to plain text earlier in the same command', () => {
   });
 });
 
+const inOff = (command) => fill(command, on).replaceAll('$OFF', off.repo);
+
+describe('the folder the line is in', () => {
+  test.each([
+    'cd $HOME && git push origin dev',
+    'cd "$(git rev-parse --show-toplevel)" && git push origin feat/x',
+  ])('is known: %s', (command) => {
+    passes(on, command);
+  });
+
+  test.each([
+    'cd "$(git rev-parse --show-toplevel)" && git push origin dev',
+    'W=$(git rev-parse --show-toplevel); cd $W && git push origin dev',
+    'cd $OFF && cd - && git push origin dev',
+    '(cd $OFF && true) && git push origin dev',
+    'x=$(cd $OFF && pwd); git push origin dev',
+    'bash -c "cd $OFF"; git push origin dev',
+    'pushd $OFF; popd; git push origin dev',
+  ])('is still this one: %s', (command) => {
+    refuses(on, inOff(command), 'this push moves dev');
+  });
+
+  test('that cannot be known matters only where the line starts in a switched-on repository', () => {
+    for (const command of ['cd $NEVER && git push origin dev', 'cd $NEVER && gh pr merge 7', 'git -C $NEVER push']) passes(off, command);
+    refuses(on, 'cd $NEVER && gh pr merge 7', 'which folder');
+  });
+
+  test.each([
+    ['git worktree add ../wt dev && cd ../wt && git push origin dev', 'moves dev'],
+    ['git worktree add ../wt dev && cd ../wt && git push', 'moves dev'],
+    ['cd ../not-there && gh pr merge 7', 'land 7'],
+  ])('that is not there yet is judged by the one the line started in: %s', (command, why) => {
+    refuses(on, command, why);
+  });
+
+  test('that is not there yet lets a new branch be pushed', () => {
+    passes(on, 'git worktree add ../wt -b feat/y && cd ../wt && git push -u origin HEAD');
+  });
+});
+
+describe('the same repository and branch by another name', () => {
+  test('a remote with another address for it', () => {
+    const w = world();
+    git(w.repo, 'remote', 'add', 'ssh', 'git@github.com:acme/widget.git');
+    refuses(w, 'git push ssh dev', 'this push moves dev');
+  });
+
+  test.each([
+    'git checkout - && git push',
+    'git checkout dev && git checkout feat && git switch - && git push',
+    'git switch --track origin/dev && git push',
+    'git checkout -t origin/dev && git push',
+  ])('moves dev: %s', (command) => {
+    refuses(on, command, 'this push moves dev');
+  });
+});
+
+describe('a program behind a wrapper', () => {
+  test.each([
+    'sudo -u root git push origin dev',
+    'env -i PATH=/usr/bin git push origin dev',
+    'xargs -I {} git push origin dev',
+    'timeout -s KILL 30 git push origin dev',
+    'sudo -u x bash -c "git push origin dev"',
+    'time -p git push origin dev',
+  ])('is found: %s', (command) => {
+    refuses(on, command, 'this push moves dev');
+  });
+
+  test('is not looked for after if, then, or do', () => {
+    passes(on, 'for x in a; do echo git push origin dev; done');
+  });
+});
+
+describe('quotes and heredocs', () => {
+  test.each([
+    ["echo $'it\\'s' && git push origin dev"],
+    ["echo 'oops\ngit push origin dev"],
+    ['echo "oops\ngit push origin dev'],
+    ['cat <<EOF\ngit push origin dev'],
+    ['bash <<EOF | tee log\ngit push origin dev\nEOF'],
+    ['sudo -u x bash <<EOF\ngit push origin dev\nEOF'],
+    ['cat <<EOF | bash\ngit push origin dev\nEOF'],
+  ])('do not hide what follows: %j', (command) => {
+    refuses(on, command, 'this push moves dev');
+  });
+});
+
+describe('other ways of saying it', () => {
+  test.each([
+    ['git --git-dir=$REPO/.git push origin dev', 'moves dev'],
+    ['git --git-dir $REPO/.git push origin dev', 'moves dev'],
+    ['GIT_DIR=$REPO/.git git push origin dev', 'moves dev'],
+    ['export GIT_DIR=$REPO/.git; git push origin dev', 'moves dev'],
+    ['export GH_REPO=other/on; gh pr merge 7', 'land 7'],
+  ])('from somewhere else: %s', (command, why) => {
+    refuses(off, fill(command, on), why);
+  });
+
+  test.each([
+    ['gh api -X PUT repos/:owner/:repo/pulls/7/merge', 'land 7'],
+    ["gh api -X PUT 'repos/{owner}/{repo}/pulls/7/merge?x=1'", 'land 7'],
+    ['git push --recurse-submodules check origin dev', 'moves dev'],
+    ['git push origin {dev,feat}', 'which branch'],
+    ['git push origin feat:{dev,x}', 'which branch'],
+    ['gh api graphql -F query=@q.graphql', 'use `clud-bug land'],
+    ['gh api graphql --input body.json', 'use `clud-bug land'],
+  ])('here: %s', (command, why) => {
+    refuses(on, command, why);
+  });
+
+  test('passes a query from a file where nothing is switched on', () => {
+    passes(off, 'gh api graphql -F query=@q.graphql');
+  });
+});
+
 describe('the hooks as the page gives them', () => {
   const page = readFileSync(fileURLToPath(new URL('../docs/review-record.md', import.meta.url)), 'utf8');
   const block = [...page.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((m) => m[1]).find((j) => j.includes('PreToolUse'));
@@ -264,7 +380,7 @@ describe('the hooks as the page gives them', () => {
   test.each([['missing', () => missing], ['crashing', () => shim('exit 1')]])('refuse only merges and pushes when clud-bug is %s', (_, path) => {
     const plain = before('ls -la', path());
     expect([plain.status, plain.stderr]).toEqual([0, '']);
-    for (const command of ['git push origin feat', 'gh pr MERGE 7']) {
+    for (const command of ['git push origin feat', 'gh pr MERGE 7', 'gh api graphql -F query=@q.graphql']) {
       const r = before(command, path());
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('clud-bug: the check could not run');

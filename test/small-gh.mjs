@@ -20,11 +20,33 @@ if (state.down) die('gh: connection refused');
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const find = (name) => Object.entries(state.prs).find(([n, p]) => n === name || p.head === name) ?? die('no pull request found');
 
+/** What `gh pr checks` shows: the latest run of each name, workflow, and event, sorted into a bucket. */
+function rows(checks) {
+  const latest = new Map();
+  for (const c of [...checks].sort((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''))) {
+    latest.set(c.context ?? `${c.workflowName}/${c.name}/${c.event}`, c);
+  }
+  return [...latest.values()].map((c) => {
+    const how = c.context ? c.state : c.status === 'COMPLETED' ? c.conclusion : 'PENDING';
+    const bucket = ['SUCCESS', 'NEUTRAL'].includes(how) ? 'pass' : how === 'SKIPPED' ? 'skipping'
+      : ['PENDING', 'EXPECTED'].includes(how) ? 'pending' : how === 'CANCELLED' ? 'cancel' : 'fail';
+    return { name: c.context ?? c.name, workflow: c.workflowName ?? '', event: c.event ?? '', state: how, bucket };
+  });
+}
+
 if (args[0] === 'pr') {
   const [number, pr] = find(args[2]);
   const head = pr.oid ?? out(state.origin, 'rev-parse', `refs/heads/${pr.head}`);
   git(state.origin, 'update-ref', `refs/pull/${number}/head`, head);
-  if (args[1] === 'view') {
+  if (args[1] === 'checks') {
+    if (args.includes('--watch')) pr.checks = pr.checks.map((c) => (c.context ? { ...c, state: 'SUCCESS' } : { ...c, status: 'COMPLETED', conclusion: 'SUCCESS' }));
+    process.stdout.write(JSON.stringify(rows(pr.checks ?? [])));
+  } else if (args[1] === 'edit') pr.base = flag('--base');
+  else if (args[1] === 'reopen') pr.state = 'OPEN';
+  else if (args[1] === 'view') {
+    // Checks that only show up after the first look.
+    if (pr.later && pr.viewed) pr.checks = pr.later;
+    pr.viewed = true;
     process.stdout.write(JSON.stringify({
       number: Number(number), state: pr.state ?? 'OPEN', baseRefName: pr.base, headRefOid: head,
       mergeCommit: pr.merged ? { oid: pr.merged } : null, statusCheckRollup: pr.checks ?? [],

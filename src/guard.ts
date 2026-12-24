@@ -2,6 +2,7 @@
 // branch go through `clud-bug land`. Exit 2 refuses; anything it can't work out refuses too.
 
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { SETTINGS_PATH, switchedOn } from './repo.js';
@@ -45,8 +46,12 @@ function switchedOnAtGitHub(repo: string): boolean {
   });
 }
 
-/** Refuses a merge in `other` (as `-R` names it), or else in the repository at `dir`. */
-function merge(dir: string | null, other: Word | null, number?: string): void {
+/** A folder that isn't there yet is judged by the repository the line started in. */
+const there = (line: Line, dir: string) => (existsSync(dir) ? dir : line.start);
+
+/** Refuses a merge in `other` (as `-R` names it), or else in the repository the line is in. */
+function merge(line: Line, other: Word | null, number?: string): void {
+  const dir = line.dir === null ? null : there(line, line.dir);
   if (other) {
     const wanted = other.dynamic ? null : slug(other.text);
     if (!wanted) throw spellOut('which repository is merged');
@@ -56,27 +61,39 @@ function merge(dir: string | null, other: Word | null, number?: string): void {
       return;
     }
   }
-  if (dir === null) throw spellOut('which folder this runs in');
-  if (landingIn(dir).length) throw refuseMerge(number);
+  if (dir !== null) {
+    if (landingIn(dir).length) throw refuseMerge(number);
+  } else if (landingIn(line.start).length) throw spellOut('which folder this runs in');
 }
 
 interface Line {
+  /** The folder the line starts in. */
+  start: string;
   /** Null once a `cd` goes somewhere that can't be known. */
   dir: string | null;
+  /** Where `cd -` goes back to, and what `popd` returns to. */
+  previous: string | null;
+  stack: (string | null)[];
+  /** What `export` has set of the variables git and gh read. */
+  env: Map<string, Word>;
+  /** The branch `git checkout -` goes back to, by folder. */
+  left: Map<string, string | null>;
   /** The branch an earlier `checkout` in the same line moved to, by folder. */
   branch: Map<string, string | null>;
   /** The variables set earlier in the same line. Null is one whose value can't be known. */
   vars: Map<string, string | null>;
 }
 
+const startingVars = () => new Map<string, string | null>([['HOME', homedir()]]);
+
 /** `word` with the variables the line set to plain text filled in. */
-function fill(word: Word, vars: Line['vars']): Word {
-  if (!word.dynamic) return word;
+function fill(word: Word, line: Line): Word {
+  if (!word.dynamic || !word.text.includes('$')) return word;
   let dynamic = false;
-  const text = word.text.replace(/\$(?:\{(\w+)\}|(\w+))|\$/g, (all, braced, bare) => {
-    const value = vars.get(braced ?? bare);
-    dynamic ||= value == null;
-    return value ?? all;
+  const text = word.text.replace(/\$(?:\{(\w+)\}|(\w+)|(\(toplevel\)))|\$/g, (all, braced, bare, top) => {
+    const value = top ? line.dir && existsSync(line.dir) && ask(line.dir, 'rev-parse', '--show-toplevel') : line.vars.get(braced ?? bare);
+    dynamic ||= !value;
+    return value || all;
   });
   return { text, dynamic };
 }
@@ -106,28 +123,40 @@ function track(vars: Line['vars'], head: Word | undefined, args: Word[], set: Wo
 const path = (from: string | null, to: Word) =>
   to.dynamic || (from === null && !to.text.startsWith('/')) ? null : resolve(from ?? '/', to.text.replace(/^~(?=\/|$)/, homedir()));
 
+/** The branch `dir` is on by now in the line: null when it is detached, or can't be known. */
+const branchIn = (line: Line, dir: string) =>
+  line.branch.has(dir) ? line.branch.get(dir)! : existsSync(dir) ? ask(dir, 'symbolic-ref', '--short', '-q', 'HEAD') : null;
+
 function push(line: Line, dir: string | null, args: Word[]): void {
   const flags: string[] = [];
   const rest: Word[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (['-o', '--push-option', '--receive-pack', '--exec'].includes(a.text)) i++;
+    if (['-o', '--push-option', '--receive-pack', '--exec', '--recurse-submodules'].includes(a.text)) i++;
     else if (a.text === '--repo') rest.unshift(args[++i] ?? literal('origin'));
     else if (a.text.startsWith('-')) flags.push(a.text);
     else rest.push(a);
   }
   if (flags.includes('--dry-run') || flags.includes('-n')) return;
-  if (dir === null) throw spellOut('which folder this pushes from');
+  if (dir === null) {
+    if (landingIn(line.start).length) throw spellOut('which folder this pushes from');
+    return;
+  }
+  const current = branchIn(line, dir);
+  // Whether this push can't say which branch it is on: not merely detached.
+  const unsure = current === null && (line.branch.has(dir) || !existsSync(dir));
+  dir = there(line, dir);
   const landing = landingIn(dir);
   if (!landing.length) return;
 
-  const current = line.branch.has(dir) ? line.branch.get(dir)! : ask(dir, 'symbolic-ref', '--short', '-q', 'HEAD');
   const [given, ...specs] = rest;
   if (given?.dynamic) throw spellOut('where this pushes to');
   const remote = given?.text ?? (current && ask(dir, 'config', `branch.${current}.pushRemote`)) ?? ask(dir, 'config', 'remote.pushDefault') ?? 'origin';
   // Another repository's branch of the same name is not the landing branch.
   const url = (name: string) => ask(dir, 'remote', 'get-url', '--push', name) ?? name;
-  if (remote !== 'origin' && url(remote) !== url('origin')) return;
+  // The same owner and name is the same repository, however the address is written.
+  const same = (a: string, b: string) => a === b || (slug(a) !== null && slug(a) === slug(b));
+  if (remote !== 'origin' && !same(url(remote), url('origin'))) return;
 
   const refused = () => new Refused(`this push moves ${landing.join(' or ')}; use \`clud-bug land <number>\``);
   if (flags.some((f) => f === '--all' || f === '--mirror' || f === '--branches')) throw refused();
@@ -141,7 +170,7 @@ function push(line: Line, dir: string | null, args: Word[]): void {
     else if (how === 'matching') throw refused();
     else if (how === 'nothing') return;
     else {
-      if (line.branch.has(dir) && current === null) throw spellOut('which branch this pushes');
+      if (unsure) throw spellOut('which branch this pushes');
       const upstream = how === 'upstream' || how === 'tracking' ? ask(dir, 'config', `branch.${current}.merge`) : null;
       wanted = current ? [literal(upstream ?? current)] : [];
     }
@@ -157,7 +186,7 @@ function push(line: Line, dir: string | null, args: Word[]): void {
     const colon = text.indexOf(':');
     let to = colon < 0 ? text : text.slice(colon + 1);
     // A variable before the colon still leaves the branch written out.
-    if (spec.dynamic && (colon < 0 || to.includes('$'))) throw spellOut('which branch this pushes to');
+    if (spec.dynamic && (colon < 0 || /[${]/.test(to))) throw spellOut('which branch this pushes to');
     if (to === 'HEAD' || to === '@') {
       if (current === null) throw spellOut('which branch this pushes to');
       to = current;
@@ -168,26 +197,57 @@ function push(line: Line, dir: string | null, args: Word[]): void {
   }
 }
 
-function git(line: Line, args: Word[]): void {
-  let dir = line.dir;
+/** Notes where `git checkout` or `git switch` moves the folder. */
+function checkout(line: Line, dir: string, rest: Word[]): void {
+  if (rest.some((w) => w.text === '--')) return;
+  const created = rest.findIndex((w) => ['-b', '-B', '-c', '-C'].includes(w.text));
+  let to = created < 0 ? rest.find((w) => w.text === '-' || !w.text.startsWith('-')) : rest[created + 1];
+  if (!to) return;
+  const repo = there(line, dir);
+  const known = (ref: string) => ask(repo, 'rev-parse', '--verify', '-q', ref) !== null;
+  const current = branchIn(line, dir);
+  let branch: string | null = to.dynamic ? null : to.text;
+  if (to.text === '-') branch = line.left.has(dir) ? line.left.get(dir)! : ask(repo, 'rev-parse', '--abbrev-ref', '@{-1}');
+  else if (created < 0 && rest.some((w) => /^(-t$|--track)/.test(w.text))) branch = branch?.replace(/^(refs\/remotes\/)?[^/]+\//, '') ?? null;
+  // `git checkout <file>` moves nowhere.
+  else if (created < 0 && branch && !known(`refs/heads/${branch}`) && !known(`refs/remotes/origin/${branch}`)) return;
+  line.left.set(dir, current);
+  line.branch.set(dir, branch || null);
+}
+
+/** `git worktree add` says what the new folder will be on. */
+function worktree(line: Line, dir: string, args: Word[]): void {
+  let created: Word | undefined;
+  const rest: Word[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i]!.text === '-b' || args[i]!.text === '-B') created = args[++i];
+    else if (!args[i]!.text.startsWith('-')) rest.push(args[i]!);
+  }
+  const [to, what] = rest;
+  const at = to && path(dir, to);
+  if (!at) return;
+  const local = (name: string) => ask(there(line, dir), 'rev-parse', '--verify', '-q', `refs/heads/${name}`) !== null;
+  const given = created ?? what;
+  const detached = args.some((w) => w.text === '--detach') || given?.dynamic || (!created && what && !local(what.text));
+  line.branch.set(at, detached ? null : (given?.text ?? basename(at)));
+}
+
+function git(line: Line, args: Word[], gitDir: Word | undefined): void {
+  let dir = gitDir ? path(line.dir, gitDir) : line.dir;
   let i = 0;
   for (; i < args.length && args[i]!.text.startsWith('-'); i++) {
     const flag = args[i]!.text;
-    if (flag === '-C') dir = path(dir, args[++i] ?? { text: '', dynamic: true });
-    else if (['-c', '--git-dir', '--work-tree', '--namespace'].includes(flag)) i++;
+    const joined = /^--git-dir=(.*)$/.exec(flag);
+    if (flag === '-C' || flag === '--git-dir') dir = path(dir, args[++i] ?? { text: '', dynamic: true });
+    else if (joined) dir = path(dir, { text: joined[1]!, dynamic: args[i]!.dynamic });
+    else if (['-c', '--work-tree', '--namespace'].includes(flag)) i++;
   }
   const sub = args[i]?.text;
   const rest = args.slice(i + 1);
   if (sub === 'push') push(line, dir, rest);
-  else if ((sub === 'checkout' || sub === 'switch') && dir !== null && !rest.some((w) => w.text === '--')) {
-    const created = rest.findIndex((w) => ['-b', '-B', '-c', '-C'].includes(w.text));
-    const to = created < 0 ? rest.find((w) => !w.text.startsWith('-')) : rest[created + 1];
-    if (!to) return;
-    const known = (ref: string) => ask(dir, 'rev-parse', '--verify', '-q', ref) !== null;
-    if (to.dynamic) line.branch.set(dir, null);
-    // `git checkout <file>` moves nowhere.
-    else if (created >= 0 || known(`refs/heads/${to.text}`) || known(`refs/remotes/origin/${to.text}`)) line.branch.set(dir, to.text);
-  }
+  else if (dir === null) return;
+  else if (sub === 'checkout' || sub === 'switch') checkout(line, dir, rest);
+  else if (sub === 'worktree' && rest[0]?.text === 'add') worktree(line, dir, rest.slice(1));
 }
 
 function gh(line: Line, args: Word[], repoFromEnv: Word | null): void {
@@ -206,12 +266,14 @@ function gh(line: Line, args: Word[], repoFromEnv: Word | null): void {
     if (words.includes('--disable-auto')) return;
     const target = words.slice(2).find((w) => /^\d+$|\/pull\/\d+/.test(w));
     if (target?.includes('/pull/')) other = literal(target);
-    merge(line.dir, other, /\d+$/.exec(target ?? '')?.[0]);
+    merge(line, other, /\d+$/.exec(target ?? '')?.[0]);
   } else if (words[0] === 'api') {
-    const endpoint = rest.find((w) => /(^|\/)(pulls\/[^/]+\/merge|merges)$|^graphql$/.test(w.text))?.text;
+    const endpoint = rest.map((w) => w.text.split('?')[0]!).find((w) => /(^|\/)(pulls\/[^/]+\/merge|merges)$|^graphql$/.test(w));
     if (!endpoint) return;
     if (endpoint === 'graphql') {
-      if (words.some((w) => /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/.test(w))) merge(line.dir, other);
+      // A query that comes from a file can't be read here, so it may be a merge.
+      const unread = words.some((w) => /^(--field=|-F)?query=@|^--input/.test(w));
+      if (unread || words.some((w) => /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/.test(w))) merge(line, other);
       return;
     }
     const method = /(?:^| )(?:-X ?|--method[ =])(\w+)/.exec(words.join(' '))?.[1]?.toUpperCase();
@@ -219,41 +281,66 @@ function gh(line: Line, args: Word[], repoFromEnv: Word | null): void {
     const sends = words.some((w) => /^(-f|-F|--field|--raw-field|--input)/.test(w));
     if (method === 'GET' || (!method && !sends)) return;
     const named = /repos\/([^/]+\/[^/]+)\//.exec(endpoint)?.[1];
-    const elsewhere = named && named !== '{owner}/{repo}' ? { text: named, dynamic: named.includes('$') } : other;
-    merge(line.dir, elsewhere, /pulls\/(\d+)\//.exec(endpoint)?.[1]);
+    const elsewhere = named && named !== '{owner}/{repo}' && named !== ':owner/:repo' ? { text: named, dynamic: named.includes('$') } : other;
+    merge(line, elsewhere, /pulls\/(\d+)\//.exec(endpoint)?.[1]);
   }
 }
 
 function run(line: Line, source: string): void {
+  // What a subshell changes of these ends with it.
+  const outside: Pick<Line, 'dir' | 'previous' | 'stack' | 'env' | 'vars'>[] = [];
   for (const words of commands(source)) {
-    const { head, args, set } = program(words.map((w) => fill(w, line.vars)));
+    if (words === '(') {
+      outside.push({ dir: line.dir, previous: line.previous, stack: [...line.stack], env: new Map(line.env), vars: new Map(line.vars) });
+      continue;
+    }
+    if (words === ')') {
+      Object.assign(line, outside.pop());
+      continue;
+    }
+    const { head, args, set } = program(words.map((w) => fill(w, line)));
     track(line.vars, head, args, set);
     if (!head) continue;
-    const own = set.find((w) => w.text.startsWith('GH_REPO='));
-    const repo = own ? { text: own.text.slice(8), dynamic: own.dynamic } : process.env['GH_REPO'] ? literal(process.env['GH_REPO']) : null;
     const name = basename(head.text);
-    if (name === 'cd' || name === 'pushd') {
+    /** `NAME=value` in front of this command, or one exported earlier. */
+    const env = (key: string): Word | undefined => {
+      const own = set.find((w) => w.text.startsWith(`${key}=`));
+      return own ? { text: own.text.slice(key.length + 1), dynamic: own.dynamic } : line.env.get(key);
+    };
+    if (name === 'export') {
+      for (const a of args) {
+        const [, key, value] = /^(GH_REPO|GIT_DIR)=(.*)$/.exec(a.text) ?? [];
+        if (key) line.env.set(key, { text: value!, dynamic: a.dynamic });
+      }
+    } else if (name === 'cd' || name === 'pushd') {
       const to = args.find((a) => !a.text.startsWith('-') || a.text === '-');
-      line.dir = !to ? homedir() : to.text === '-' ? null : path(line.dir, to);
+      if (name === 'pushd') line.stack.push(line.dir);
+      const next = !to ? homedir() : to.text === '-' ? line.previous : path(line.dir, to);
+      line.previous = line.dir;
+      line.dir = next;
+    } else if (name === 'popd') {
+      line.previous = line.dir;
+      line.dir = line.stack.pop() ?? null;
     } else if (/^(ba|z|da)?sh$/.test(name)) {
       const c = args.findIndex((a) => /^-[a-z]*c$/.test(a.text));
-      // Another shell doesn't have this one's variables.
-      if (c >= 0 && args[c + 1]) run({ ...line, vars: new Map() }, args[c + 1]!.text);
+      // Another shell doesn't have this one's variables, and its `cd` ends with it.
+      if (c >= 0 && args[c + 1]) run({ ...line, stack: [...line.stack], env: new Map(line.env), vars: startingVars() }, args[c + 1]!.text);
     } else if (name === 'eval') run(line, args.map((a) => a.text).join(' '));
-    else if (name === 'git') git(line, args);
-    else if (name === 'gh') gh(line, args, repo);
+    else if (name === 'git') git(line, args, env('GIT_DIR'));
+    else if (name === 'gh') gh(line, args, env('GH_REPO') ?? (process.env['GH_REPO'] ? literal(process.env['GH_REPO']) : null));
   }
 }
 
 function decide(input: string): void {
   const event = JSON.parse(input);
   const dir = String(event.cwd);
+  const line: Line = { start: dir, dir, previous: null, stack: [], env: new Map(), left: new Map(), branch: new Map(), vars: startingVars() };
   if (/merge_pull_request/.test(String(event.tool_name))) {
     const { owner, repo, pullNumber, pull_number } = event.tool_input ?? {};
     const number = pullNumber ?? pull_number;
-    merge(dir, owner && repo ? literal(`${owner}/${repo}`) : null, number === undefined ? undefined : String(number));
+    merge(line, owner && repo ? literal(`${owner}/${repo}`) : null, number === undefined ? undefined : String(number));
   } else if (typeof event.tool_input?.command === 'string') {
-    run({ dir, branch: new Map(), vars: new Map() }, event.tool_input.command);
+    run(line, event.tool_input.command);
   }
 }
 
@@ -262,8 +349,8 @@ export async function beforeCommand(): Promise<number> {
   try {
     let input = '';
     for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
-    // Most commands mention neither, and cost nothing more.
-    if (!/push|merge/i.test(input)) return 0;
+    // Most commands mention none of these, and cost nothing more.
+    if (!/push|merge|graphql/i.test(input)) return 0;
     decide(input);
     return 0;
   } catch (e) {

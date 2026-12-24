@@ -2,7 +2,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
 
 function fetch(repo: string): void {
@@ -57,10 +57,13 @@ export function init(argv: string[]): void {
   if (here?.['since'] || there?.['since']) throw new Error(`${SETTINGS_PATH} already has "since", so it is never replaced. Edit it by hand`);
 
   const old = here ?? there ?? {};
-  const settings = { lands, since: tip.out.trim(), risky: old['risky'] ?? {} };
+  const [ours, landed] = [here?.['risky'], there?.['risky']] as (Record<string, string> | undefined)[];
+  const differ = ours && landed && !isDeepStrictEqual(ours, landed);
+  const settings = { lands, since: tip.out.trim(), risky: { ...landed, ...ours } };
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(settings, null, 2) + '\n');
   console.log(`Wrote ${SETTINGS_PATH}. Commit it and land it on ${lands}.`);
+  if (differ) console.log(`"risky" differs between the file here and the one on ${lands}; kept both, this one's words where they name the same path.`);
   const dropped = Object.keys(old).filter((k) => !(k in settings));
   if (dropped.length) console.log(`Dropped from the old file: ${dropped.join(', ')}`);
 }

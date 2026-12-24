@@ -654,6 +654,7 @@ describe('after the first round of reviews', () => {
     const { repo, brief, number } = open();
     finish(repo, brief, clean(number, { findings: [bug] }));
     const second = review(repo, commit(repo, { 'a.txt': 'fixed\n' }), '--after', number);
+    finish(repo, second.briefs[0], clean(second.numbers[0], { earlier: [{ n: 1, status: 'fixed', why: '' }] }));
     const r = run(repo, 'review', commit(repo, { 'a.txt': 'again\n' }), '--after', number);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(`${idOf(number)} already has a second look, ${idOf(second.numbers[0])}`);

@@ -7,8 +7,8 @@ import { check, init } from './admin.js';
 import { beforeCommand } from './guard.js';
 import { agentFinished } from './hook.js';
 import { land } from './land.js';
-import { type Brief, type Finding, listReviews, marker, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
-import { diffArgs, filesIn, git, gitOut, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
+import { type Brief, type Finding, listReviews, marker, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
+import { diffArgs, REPAIRS, filesIn, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
 const USAGE = `usage:
   clud-bug review <commit> [--second "<the risk>"] [--after <review number>]
@@ -65,23 +65,24 @@ function review(argv: string[]): void {
   const repo = topLevel();
   const commit = gitOut(repo, ['rev-parse', '--verify', '--end-of-options', `${name}^{commit}`]);
   const settings = readSettings(repo, commit);
+  if (settings.repairs) console.error(`clud-bug: ${REPAIRS(settings.lands)}`);
 
   const after = values.after === undefined ? null : reviewOf(values.after);
   let start: string;
   let startIs: string;
   let earlier: Finding[] = [];
   let covered: string[] = [];
-  // The newest answer about the reason in the looks before this one, and where the whole change starts.
+  // The newest answer about the reason in the looks before this one.
   let said: Reason | null = null;
-  let changeStart: string | null = null;
   if (after) {
     if (values.second !== undefined) throw new Error('a second look takes no --second');
     const before = readReview(repo, after);
     if (!before) throw new Error(`there is no review ${after} here`);
-    // A second look beside another would leave behind what the first one found.
-    const next = listReviews(repo).find((r) => r.after === after)?.review;
+    // One that wasn't reviewed, or looked at another line of commits, doesn't stand in the way.
+    const next = listReviews(repo).find((r) => r.after === after && r.result !== 'not reviewed' && isAncestor(repo, r.commit, commit))?.review;
     if (next) throw new Error(`${after} already has a second look, ${next}. Take the next one after that: --after ${next}`);
-    if (before.result === 'not reviewed') {
+    // One with a gap and a blocking finding can still be followed, or nothing could close the finding.
+    if (before.result === 'not reviewed' && !before.findings.some((f) => f.blocks)) {
       const why = before.reviewers.flatMap((r) =>
         r.result === 'not reviewed' ? [`${r.number}: ${r.refused ?? `not checked: ${r.answer?.not_checked.join(', ')}`}`] : []);
       throw new Error(`${after} is not reviewed, so there is nothing to take a second look after (${why.join('; ')})`);
@@ -91,10 +92,11 @@ function review(argv: string[]): void {
     }
     start = before.commit;
     startIs = `the commit reviewed as ${after}`;
-    earlier = before.findings;
+    // Its own findings, then everything else still open in the change.
+    const all = [...before.findings, ...openIn(repo, settings.ref, commit).open.map((o) => o.finding)];
+    earlier = [...new Map(all.map((f) => [JSON.stringify(f), f])).values()];
     let look = before;
     for (said = look.reason; look.after; said ??= look.reason) look = readReview(repo, look.after)!;
-    changeStart = look.start;
     covered = readBrief(repo, `${after}-1`)!.risks;
   } else {
     start = gitOut(repo, ['merge-base', settings.ref, commit]);
@@ -124,7 +126,7 @@ function review(argv: string[]): void {
       start,
       files,
       after,
-      askReason: n === 1 && (!said || said.status === 'missing') && needsReason(repo, changeStart ?? start, commit, settings),
+      askReason: n === 1 && (!said || said.status === 'missing') && needsReason(repo, gitOut(repo, ['merge-base', settings.ref, commit]), commit, settings),
       risks,
       earlier: n === 1 ? earlier : [],
     };
