@@ -16,7 +16,7 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
    - Shell commands during a review aren't judged.
    - The brief has to be there whole. The chat may add to it, and what it added is saved too.
    - A readable answer is never replaced or edited; to correct one, ask for a second look. If an answer couldn't be read, the chat can ask the same agent to finish it. A key we don't know, or 2 answer blocks that differ, can't be read.
-4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one. If a finding is already fixed in the commit the last look reviewed, the next look needs no new change: it only checks the earlier findings.
+4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one. If a finding is already fixed in the commit the last look reviewed, the next look needs no new change: it only checks the earlier findings. A new commit that changes no files gets a look too.
 5. `clud-bug land <pull request or branch>` checks the record, then merges.
 
 **A missing reason.** When a change has 20 or more changed lines outside docs and touches no decision file, in a repository that keeps them (`docs/decisions-branches/`), the first brief also asks whether the change says why it was made. Docs are `docs/**` and `*.md` or `*.mdx` files.
@@ -66,7 +66,7 @@ While work is open, each brief and each answer is 1 file in the repository's git
 
 An answer that is missing, can't be read, or says a part couldn't be checked is `not reviewed`. That means a part of the change the reviewer couldn't read or check, not a test it would have run somewhere else; that belongs in how sure it is.
 
-A blocking finding written in a refused answer is still held, whatever the agent sends next. It is read from any `{...}` in the report that is valid JSON and either says it blocks, or says what `breaks` and doesn't say it doesn't block. An answer with none is simply replaced by a fresh review.
+A blocking finding written in a refused answer is still held, whatever the agent sends next, and also when it comes after a readable answer. It is read from any `{...}` in the report, at any depth, that is valid JSON and either says it blocks, or says what `breaks`, doesn't say it doesn't block, and has no `status`. If the report says `"blocks": true` more often than that, its text is held as 1 more finding. A finding sent again, unchanged, in a readable answer counts once. An answer with none is simply replaced by a fresh review. A saved refused answer that is damaged holds its own change until the file it names is deleted, or a look or the owner clears it.
 
 ## Landing
 

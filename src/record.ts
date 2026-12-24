@@ -195,35 +195,97 @@ export function parseAnswer(report: string, brief: Brief): Answer {
   return { not_checked, findings: findings as Finding[], reason: why, earlier: rows };
 }
 
+const flat = (s: string) => s.replace(/(\\[nrt]|\s)+/g, ' ');
+const same = (f: Finding) => JSON.stringify([f.file, f.line, flat(f.breaks)]);
+
 /**
- * The blocking findings written in answers that were refused, however they were shaped. A finding is any
- * object that says it blocks, or says what breaks and doesn't say it doesn't.
+ * The blocking findings in a text that may be broken in any way. A finding is an object that says it blocks,
+ * or says what breaks, doesn't say it doesn't, and has no "status" (that is a row about an earlier one).
+ * If the text says something blocks more often than that was read, the text itself is 1 more finding.
+ * `answered` are the findings of a readable answer: sent again there, one is not counted twice.
  */
+export function findingsIn(text: string, answered: Finding[] = []): Finding[] {
+  const found: Finding[] = [];
+  let read = 0; // how many of them say in so many words that they block
+  const take = (span: string) => {
+    let f: Record<string, unknown>;
+    try {
+      f = JSON.parse(span);
+    } catch {
+      return;
+    }
+    const b = f['blocks'];
+    const says = typeof b === 'string' || typeof b === 'boolean' ? String(b).toLowerCase() : '';
+    if (says !== 'true' && (says === 'false' || !isText(f['breaks']) || f['status'] !== undefined)) return;
+    if (says === 'true') read++;
+    found.push({
+      file: isText(f['file']) ? f['file'] : '?',
+      line: Number.isInteger(f['line']) ? (f['line'] as number) : null,
+      breaks: isText(f['breaks']) ? f['breaks'] : span.slice(0, 1000),
+      sure: isText(f['sure']) ? f['sure'] : 'unknown',
+      blocks: true,
+    });
+  };
+
+  // Each {...} whose braces match, strings skipped, at any depth. A brace met inside a string gets its own pass.
+  const opened = new Uint8Array(text.length);
+  // Bounds the work on a hostile text. What this misses is still counted below.
+  let left = 30 * text.length;
+  for (let at = text.indexOf('{'); at >= 0 && left > 0; at = text.indexOf('{', at + 1)) {
+    if (opened[at]) continue;
+    const open: number[] = [];
+    for (let i = at, quoted = false; i < text.length && left > 0; i++, left--) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '\\') i++;
+        else quoted = c !== '"';
+      } else if (c === '"') quoted = true;
+      else if (c === '{') {
+        open.push(i);
+        opened[i] = 1;
+      } else if (c === '}') {
+        const span = text.slice(open.pop()!, i + 1);
+        left -= span.length;
+        take(span);
+        if (!open.length) break;
+      }
+    }
+  }
+
+  const known = new Set(answered.filter((f) => f.blocks).map(same));
+  const again = found.map(same);
+  const whole = flat(text);
+  read += answered.filter((f) => f.blocks && !again.includes(same(f)) && whole.includes(flat(JSON.stringify(f.breaks)))).length;
+  const said = [...text.matchAll(/["']blocks["']\s*:\s*["']?true\b/gi)];
+  if (said.length > read) {
+    const part = text.slice(Math.max(0, said[0]!.index - 600)).slice(0, 1000);
+    found.push({ file: '?', line: null, breaks: `clud-bug couldn't read all of a refused answer, which says something blocks: ${part}`, sure: 'unknown', blocks: true });
+  }
+  return [...new Map(found.map((f) => [same(f), f])).values()].filter((f) => !known.has(same(f)));
+}
+
+/** A saved refused answer, or null where there is none or the file is damaged. */
+export function readRefused(path: string): Saved | null {
+  try {
+    const v: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return isObject(v) && (v['report'] === null || typeof v['report'] === 'string') ? (v as unknown as Saved) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The blocking findings of a review's refused answers. A damaged file is held as 1, so only its own change waits. */
 export function refusedIn(repo: string, id: string): Finding[] {
   const dir = recordDir(repo);
-  const pattern = new RegExp(`^${reviewOf(id)}-\\d+\\.refused\\.json$`);
-  const found = readdirSync(dir).filter((f) => pattern.test(f)).flatMap((name) => {
-    const report = readJson<Saved>(join(dir, name))?.report ?? '';
-    // Each innermost {...}, so that one broken part doesn't hide the rest.
-    return [...report.matchAll(/\{[^{}"]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^{}"]*)*\}/g)].flatMap(([text]): Finding[] => {
-      let f: Record<string, unknown>;
-      try {
-        f = JSON.parse(text);
-      } catch {
-        return [];
-      }
-      const says = String(f['blocks']);
-      if (says !== 'true' && (says === 'false' || !isText(f['breaks']))) return [];
-      return [{
-        file: isText(f['file']) ? f['file'] : '?',
-        line: Number.isInteger(f['line']) ? (f['line'] as number) : null,
-        breaks: isText(f['breaks']) ? f['breaks'] : text,
-        sure: isText(f['sure']) ? f['sure'] : 'unknown',
-        blocks: true,
-      }];
-    });
+  const pattern = new RegExp(`^(${reviewOf(id)}-\\d+)(\\.damaged)?\\.refused\\.json$`);
+  return readdirSync(dir).flatMap((name) => {
+    const number = pattern.exec(name)?.[1];
+    if (!number) return [];
+    const path = join(dir, name);
+    const saved = readRefused(path);
+    if (!saved) return [{ file: '?', line: null, breaks: `clud-bug can't read ${path}, which may have held a finding. Read it; if nothing in it blocks, delete it.`, sure: 'unknown', blocks: true }];
+    return findingsIn(saved.report ?? '', readJson<Saved>(join(dir, `${number}.answer.json`))?.answer?.findings);
   });
-  return [...new Map(found.map((f) => [JSON.stringify(f), f])).values()];
 }
 
 export interface Reviewer extends Saved {
@@ -264,9 +326,10 @@ export function readReview(repo: string, id: string): Review | null {
   if (!first) return null;
 
   const reviewers = briefs.map((b): Reviewer => {
+    const refused = join(dir, `${b.number}.refused.json`);
     const saved = readJson<Saved>(join(dir, `${b.number}.answer.json`)) ??
-      readJson<Saved>(join(dir, `${b.number}.refused.json`)) ??
-      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: 'no answer yet' };
+      readRefused(refused) ??
+      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: existsSync(refused) ? `${refused} is damaged; delete it` : 'no answer yet' };
     const a = saved.answer;
     const open = a && (a.findings.length > 0 || a.earlier.some((e) => e.status === 'still open'));
     return { ...saved, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };

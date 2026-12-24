@@ -118,8 +118,9 @@ function review(argv: string[]): void {
   }
 
   const files = filesIn(repo, start, commit);
-  // A look with earlier findings needs no new change: the fix may be in the commit already reviewed.
-  if (!files.length && !(after && earlier.length)) throw new Error(`nothing to review between ${start} and ${commit}`);
+  // A look needs no changed file when it has earlier findings, since the fix may be in the commit already
+  // reviewed, or when the commit is a new one.
+  if (!files.length && !(after && (earlier.length || commit !== start))) throw new Error(`nothing to review between ${start} and ${commit}`);
 
   const named = namedRisks(files, settings);
   if (values.second !== undefined) {
@@ -147,7 +148,7 @@ function review(argv: string[]): void {
     };
     const lookFor =
       n === 2 ? `${after ? 'at the fix only, and ' : ''}only this risk: ${risk}.`
-      : after && !files.length ? 'Nothing changed since the last look. Check each earlier finding against the commit.'
+      : after && !files.length ? (earlier.length ? 'Nothing changed since the last look. Check each earlier finding against the commit.' : 'No file changed since the last look. Check the commit itself, such as its message.')
       : after ? `at the fix only: ${FIRST}${covered.length ? ` Also this risk: ${covered.join('; ')}.` : ''}`
       : FIRST;
     return { ...b, text: briefText(b, repo, startIs, lookFor) };

@@ -182,9 +182,10 @@ jobs:
             exit 1
           fi
           # Old commit hooks run `clud-bug@next`, which has to stay on 0.7.0-rc.27.
-          # npm trims the name, so compare it the way npm will read it.
-          if [ "$(node -p 'process.env.DIST_TAG.trim()')" = "next" ]; then
-            echo "::error::'next' is never moved. Use 'preview' for a preview version."
+          # Only a plain name passes: npm trims spaces and reads a leading dash as an option.
+          LC_ALL=C
+          if ! [[ "${DIST_TAG}" =~ ^[a-z][a-z0-9.-]*$ ]] || [ "${DIST_TAG}" = "next" ]; then
+            echo "::error::dist_tag must be a plain name, such as latest or preview, and 'next' is never moved."
             exit 1
           fi
 

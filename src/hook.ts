@@ -1,9 +1,9 @@
 // Claude Code's SubagentStop event: save the reviewer's answer, or why it doesn't count.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { type Brief, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readReview, recordDir, reviewOf, type Saved, write } from './record.js';
+import { type Brief, findingsIn, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readRefused, readReview, recordDir, reviewOf, type Saved, write } from './record.js';
 import { type Call, wroteIn } from './wrote.js';
 
 interface Entry {
@@ -163,7 +163,8 @@ export function agentFinished(input: string): void {
 
     const path = `${dir}/${number}.answer.json`;
     if (saved.answer && write(dir, `${number}.answer.json`, saved, true)) return;
-    if (existsSync(path)) {
+    // A refused one that says something blocks is saved below, beside the readable answer.
+    if (existsSync(path) && (saved.answer || !findingsIn(report ?? '').length)) {
       // Only a second, different answer is worth a line. Talk after a saved one is not.
       let other = saved.answer;
       try {
@@ -178,8 +179,12 @@ export function agentFinished(input: string): void {
     }
     // What an earlier refused answer said is kept: it may hold a finding this one leaves out.
     const refusedPath = `${dir}/${number}.refused.json`;
-    const last: string | null = existsSync(refusedPath) ? (JSON.parse(readFileSync(refusedPath, 'utf8')) as Saved).report : null;
-    if (last && !report?.includes(last)) saved.report = `${last}\n\n${report ?? ''}`;
+    if (existsSync(refusedPath)) {
+      const last = readRefused(refusedPath);
+      // A damaged one is kept aside, where it still holds its change.
+      if (!last) renameSync(refusedPath, `${dir}/${number}.damaged.refused.json`);
+      else if (last.report && !report?.includes(last.report)) saved.report = `${last.report}\n\n${report ?? ''}`;
+    }
     write(dir, `${number}.refused.json`, saved, false);
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
   } catch (e) {

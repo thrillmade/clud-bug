@@ -300,6 +300,17 @@ describe('a missing reason', () => {
   });
 });
 
+test('a newer review that gives the reason counts, over 2 looks that say it is missing', () => {
+  const w = world({ base: { 'docs/decisions-branches/dev.md': 'x\n' } });
+  change(w, { 'b.js': 'x\n'.repeat(20) });
+  const { id } = reviewed(w, ['HEAD'], [{ reason: { status: 'missing' } }]);
+  change(w, { 'c.txt': 'x\n' });
+  reviewed(w, ['HEAD', '--after', id], [{ reason: { status: 'missing' } }]);
+  refuses(w, "the change doesn't say why it was made");
+  reviewed(w, ['HEAD'], [{ reason: { status: 'written' } }]);
+  lands(w);
+});
+
 describe("GitHub's checks", () => {
   const ran = (conclusion, startedAt, status = 'COMPLETED') => ({ name: 'ci', workflowName: 'w', status, conclusion, startedAt });
   const open = (checks) => {
@@ -711,6 +722,7 @@ describe('a blocking finding in an answer that is refused', () => {
   test.each([
     ['has a key we do not know', whole({ severity: 'high' })],
     ['has words after the block', (n) => `${whole()(n)}\nThat is all.`],
+    ['has a finding that nests an object', whole({ findings: [{ ...bug, extra: {} }] })],
     ['has a block that does not parse', (n) => `\`\`\`json\n{"review": "${n}", "findings": [${JSON.stringify(bug)},]}\n\`\`\``],
     ['has no block', () => `I found ${JSON.stringify(bug)} here.`],
   ])('stays open after a clean review: the answer %s', (_, report) => {
@@ -722,6 +734,12 @@ describe('a blocking finding in an answer that is refused', () => {
     expect(look).toContain('1. b.txt:1 wrong total (certain; blocks)');
     answer(w, look, { earlier: [{ n: 1, status: 'not real', why: 'the total is right' }] });
     lands(w);
+  });
+
+  test('is held whole when the finding itself does not parse', () => {
+    const { w } = open((n) => `\`\`\`json\n{"review": "${n}", "findings": [{"breaks": "wrong total", "blocks": true,}]}\n\`\`\``);
+    reviewed(w);
+    refuses(w, ["blocking finding still open: ? clud-bug couldn't read all of a refused answer", 'wrong total']);
   });
 
   test('stays open for a later commit with a clean review, until the owner lets it through', () => {
@@ -747,6 +765,38 @@ describe('a blocking finding in an answer that is refused', () => {
     const { w } = open(whole({ findings: [{ file: 5, line: 'ten', description: 'drops a row', blocks: 'true' }] }));
     reviewed(w);
     expect(refuses(w, 'blocking finding still open: ? ')).toContain('drops a row');
+  });
+
+  test('stays 1 finding when the same agent sends it again, readable', () => {
+    const { w, briefs } = open(whole({ severity: 'high' }));
+    answer(w, briefs[0], { findings: [{ blocks: true, sure: 'certain', breaks: 'wrong total', line: 1, file: 'b.txt' }] }, 'first');
+    expect(refuses(w, 'wrong total').match(/wrong total/g)).toHaveLength(1);
+  });
+
+  test('is kept when it comes after a readable answer', () => {
+    const { w, briefs, numbers } = open({});
+    answer(w, briefs[0], whole({ severity: 'high' }), 'first');
+    const r = run(w, 'review', 'HEAD');
+    expect(r.stderr).toContain(`the answer for ${numbers[0]} doesn't count`);
+    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
+  });
+
+  test.each([['cut off', '{"number": "cb'], ['without a report', '{}']])('a saved refused answer that is %s only holds its own change, and names the file', (_, damage) => {
+    const { w, briefs, numbers } = open(() => 'All good.');
+    const file = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.refused.json`);
+    writeFileSync(file, damage);
+    reviewed(w);
+    refuses(w, ['blocking finding still open: ?', file, 'delete it']);
+    // The next answer for that number is saved, and the damaged file is kept aside.
+    answer(w, briefs[0], whole({ severity: 'high' }), 'first');
+    const aside = file.replace('.refused.json', '.damaged.refused.json');
+    refuses(w, ['b.txt:1 wrong total', aside]);
+    // Another change is not held by it.
+    git(w.repo, 'checkout', '-qB', 'feat', 'origin/dev');
+    commit(w.repo, { 'z.txt': 'z\n' });
+    git(w.repo, 'push', '-qf', 'origin', 'HEAD:feat');
+    reviewed(w);
+    lands(w);
   });
 
   test.each([
@@ -787,6 +837,17 @@ function runPrinted(w, stderr) {
     return r.stdout;
   });
 }
+
+test('a commit that changes no files after a clean review gets the look land names', () => {
+  const w = world();
+  change(w);
+  const { id } = reviewed(w);
+  const head = change(w, {});
+  const [out] = runPrinted(w, refuses(w, `Next: clud-bug review ${head} --after ${id}`));
+  answer(w, out.slice(out.indexOf('[clud-bug review ')).trim());
+  expect(run(w, 'review', head, '--after', id).status).toBe(1);
+  lands(w);
+});
 
 describe('every command land prints runs as printed', () => {
   const keeps = { base: { 'docs/decisions-branches/dev.md': 'x\n' } };
