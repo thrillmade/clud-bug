@@ -423,6 +423,15 @@ describe('saving an answer', () => {
     expect(review(repo, head).stderr).toMatch(/clud-bug: .*doesn't count/);
   });
 
+  test('review leaves out the lines older than a day', () => {
+    const { repo, head } = open();
+    const at = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    writeFileSync(join(folder(repo), 'problems.log'), `${at(25)} stale line\n${at(1)} fresh line\n`);
+    const { stderr } = review(repo, head);
+    expect(stderr).toContain('fresh line');
+    expect(stderr).not.toContain('stale line');
+  });
+
   test('finds the repository from the brief when the agent finishes somewhere else', () => {
     const { repo, brief, number } = open();
     finish(temp(), brief, clean(number));

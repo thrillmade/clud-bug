@@ -129,7 +129,8 @@ function verdict(repo: string, base: string, head: string, settings: Settings, o
   }
 
   const judged = found.map((r) => judge(repo, r, head, base, settings));
-  const { chain, refusals } = judged.sort((a, b) => a.refusals.length - b.refusals.length)[0]!;
+  // Between equals, the one with more looks: a look that changed no file shares its commit with the one before.
+  const { chain, refusals } = judged.sort((a, b) => a.refusals.length - b.refusals.length || b.chain.length - a.chain.length)[0]!;
   const latest = chain[0]!;
 
   if (needsReason(repo, gitOut(repo, ['merge-base', base, latest.commit]), latest.commit, settings)) {

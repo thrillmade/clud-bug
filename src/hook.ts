@@ -176,6 +176,10 @@ export function agentFinished(input: string): void {
       }
       return;
     }
+    // What an earlier refused answer said is kept: it may hold a finding this one leaves out.
+    const refusedPath = `${dir}/${number}.refused.json`;
+    const last: string | null = existsSync(refusedPath) ? (JSON.parse(readFileSync(refusedPath, 'utf8')) as Saved).report : null;
+    if (last && !report?.includes(last)) saved.report = `${last}\n\n${report ?? ''}`;
     write(dir, `${number}.refused.json`, saved, false);
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
   } catch (e) {

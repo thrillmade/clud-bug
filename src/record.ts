@@ -195,6 +195,37 @@ export function parseAnswer(report: string, brief: Brief): Answer {
   return { not_checked, findings: findings as Finding[], reason: why, earlier: rows };
 }
 
+/**
+ * The blocking findings written in answers that were refused, however they were shaped. A finding is any
+ * object that says it blocks, or says what breaks and doesn't say it doesn't.
+ */
+export function refusedIn(repo: string, id: string): Finding[] {
+  const dir = recordDir(repo);
+  const pattern = new RegExp(`^${reviewOf(id)}-\\d+\\.refused\\.json$`);
+  const found = readdirSync(dir).filter((f) => pattern.test(f)).flatMap((name) => {
+    const report = readJson<Saved>(join(dir, name))?.report ?? '';
+    // Each innermost {...}, so that one broken part doesn't hide the rest.
+    return [...report.matchAll(/\{[^{}"]*(?:"[^"\\]*(?:\\.[^"\\]*)*"[^{}"]*)*\}/g)].flatMap(([text]): Finding[] => {
+      let f: Record<string, unknown>;
+      try {
+        f = JSON.parse(text);
+      } catch {
+        return [];
+      }
+      const says = String(f['blocks']);
+      if (says !== 'true' && (says === 'false' || !isText(f['breaks']))) return [];
+      return [{
+        file: isText(f['file']) ? f['file'] : '?',
+        line: Number.isInteger(f['line']) ? (f['line'] as number) : null,
+        breaks: isText(f['breaks']) ? f['breaks'] : text,
+        sure: isText(f['sure']) ? f['sure'] : 'unknown',
+        blocks: true,
+      }];
+    });
+  });
+  return [...new Map(found.map((f) => [JSON.stringify(f), f])).values()];
+}
+
 export interface Reviewer extends Saved {
   result: Result;
 }
@@ -244,6 +275,7 @@ export function readReview(repo: string, id: string): Review | null {
   // The first reviewer is the one asked about the earlier findings.
   const closing = reviewers[0]!.answer;
   const stillOpen = first.earlier.filter((_, i) => !closing || closing.earlier[i]?.status === 'still open');
+  const own = [...reviewers.flatMap((r) => r.answer?.findings ?? []), ...refusedIn(repo, review)];
   return {
     review,
     commit: first.commit,
@@ -254,7 +286,7 @@ export function readReview(repo: string, id: string): Review | null {
     result: reviewers.some((r) => r.result === 'not reviewed')
       ? 'not reviewed'
       : reviewers.some((r) => r.result === 'findings') ? 'findings' : 'clean',
-    findings: [...stillOpen, ...reviewers.flatMap((r) => r.answer?.findings ?? [])],
+    findings: [...stillOpen, ...new Map(own.map((f) => [JSON.stringify(f), f])).values()],
     reason: reviewers[0]?.answer?.reason ?? null,
   };
 }
@@ -271,9 +303,13 @@ export interface Open {
  */
 export function openIn(repo: string, base: string, head: string): { reviews: Review[]; open: Open[] } {
   const commits = gitOut(repo, ['rev-list', '--topo-order', `${base}..${head}`]).split('\n');
-  const reviews = listReviews(repo)
-    .filter((r) => commits.includes(r.commit))
-    .sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit));
+  const all = listReviews(repo).filter((r) => commits.includes(r.commit));
+  // Looks that changed no file share a commit, so there the one with more looks behind it is the newer.
+  const depth = (r: Review): number => {
+    const before = all.find((b) => b.review === r.after);
+    return before ? 1 + depth(before) : 0;
+  };
+  const reviews = all.sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit) || depth(b) - depth(a));
   const open = reviews.flatMap((r) => {
     // Every look after this one in its chain. A look's commit comes after the one it follows, so go oldest first.
     const chain = new Set([r.review]);
@@ -281,7 +317,7 @@ export function openIn(repo: string, base: string, head: string): { reviews: Rev
     const later = reviews.filter((next) => next !== r && chain.has(next.review) && next.result !== 'not reviewed');
     const shown = new Set(later.flatMap((next) => readBrief(repo, `${next.review}-1`)!.earlier.map((f) => JSON.stringify(f))));
     // One with a gap adds only its own findings: the earlier ones stay with the review it followed.
-    const held = r.result === 'not reviewed' ? r.reviewers.flatMap((w) => w.answer?.findings ?? []) : r.findings;
+    const held = r.result === 'not reviewed' ? [...r.reviewers.flatMap((w) => w.answer?.findings ?? []), ...refusedIn(repo, r.review)] : r.findings;
     // Only the newest look takes --after, so it is the one to name.
     return held.filter((f) => !shown.has(JSON.stringify(f))).map((finding) => ({ finding, review: later[0]?.review ?? r.review }));
   });

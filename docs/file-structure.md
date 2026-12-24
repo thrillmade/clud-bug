@@ -49,6 +49,7 @@ clud-bug
 │   ├── small-guard.test.js
 │   ├── small-kit.js
 │   ├── small-land.test.js
+│   ├── small-publish.test.js
 │   └── small-review.test.js
 ├── .cursorrules
 ├── .gitattributes

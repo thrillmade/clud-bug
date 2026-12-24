@@ -517,6 +517,45 @@ describe('what an older clud-bug left behind', () => {
   });
 });
 
+describe('init beside clud-bug 2.0 and unusual files', () => {
+  const hook = (command) => ({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+
+  test("does not call someone's own hooks old parts for naming clud-bug", () => {
+    const w = world({ settings: null });
+    write(w.repo, {
+      '.git/hooks/pre-push': '#!/bin/sh\nclud-bug check\n',
+      '.claude/settings.json': JSON.stringify({ hooks: { SubagentStop: [hook('node "/opt/bin/clud-bug.js" hook agent-finished')], PreToolUse: [hook('clud-bug check')] } }),
+    });
+    const r = run(w, 'init');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('older clud-bug');
+  });
+
+  test('still names the hooks an older version added', () => {
+    const w = world({ settings: null });
+    write(w.repo, { '.claude/settings.json': JSON.stringify({ hooks: { Stop: [hook('# clud-bug-attest v1 - completion row\nexit 0')] } }) });
+    expect(run(w, 'init').stdout).toContain('.claude/settings.json: delete the hook that calls clud-bug');
+  });
+
+  test('works when pre-push is a folder and .github/workflows is a file', () => {
+    const w = world({ settings: null });
+    write(w.repo, { '.git/hooks/pre-push/keep': '', '.github/workflows': 'not a folder\n' });
+    const r = run(w, 'init');
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(join(w.repo, SETTINGS))).toBe(true);
+  });
+
+  test('writes nothing when pre-push cannot be read', () => {
+    const w = world({ settings: null });
+    write(w.repo, { '.git/hooks/pre-push': '#!/bin/sh\n' });
+    chmodSync(join(w.repo, '.git/hooks/pre-push'), 0);
+    const r = run(w, 'init');
+    expect(r.status, r.stdout).toBe(1);
+    expect(r.stderr).toContain('pre-push');
+    expect(existsSync(join(w.repo, SETTINGS))).toBe(false);
+  });
+});
+
 describe('an old flag', () => {
   test.each([
     ['review --pending', ['review', '--pending']],
@@ -605,6 +644,119 @@ describe('a finding that arrives after the second look was asked for', () => {
     expect(next).toContain('1. b.txt:1 loses the order');
     expect(next).not.toContain('wrong total');
     answer(w, next, { earlier: [{ n: 1, status: 'fixed' }] });
+    lands(w);
+  });
+});
+
+/** Gives an unanswered review the id `to`, and returns its brief. */
+function renumber(w, brief, to) {
+  const from = /cb-[0-9a-f]{6}/.exec(brief)[0];
+  const path = (id) => join(w.repo, '.git', 'clud-bug', `${id}-1.brief.json`);
+  writeFileSync(path(to), readFileSync(path(from), 'utf8').replaceAll(from, to));
+  rmSync(path(from));
+  return brief.replaceAll(from, to);
+}
+
+// Looks that change no file share a commit, so nothing but `after` says which came last. Ids are random: both orders are tried.
+test.each(['cb-000000', 'cb-ffffff'])('a late finding already fixed closes with a look and no file change, numbered %s', (number) => {
+  const w = world();
+  change(w);
+  const { briefs, id } = review(w, 'HEAD', '--second', 'money');
+  answer(w, briefs[0], { findings: [bug] });
+  change(w, { 'b.txt': 'fixed\n' });
+  reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+  answer(w, briefs[1], { findings: [{ ...bug, breaks: 'loses the order' }] });
+  const refused = () => refuses(w, 'blocking finding still open: b.txt:1 loses the order.');
+  const looks = (out) => out.slice(out.indexOf('[clud-bug review ')).trim();
+
+  let [out] = runPrinted(w, refused());
+  expect(looks(out)).toContain('1. b.txt:1 loses the order');
+  expect(looks(out)).toContain('Nothing changed since');
+  const first = renumber(w, looks(out), number);
+
+  // A look that says it is still open leaves it open, and the next command still runs as printed.
+  answer(w, first, { earlier: [{ n: 1, status: 'still open' }] });
+  [out] = runPrinted(w, refused());
+  answer(w, looks(out), { earlier: [{ n: 1, status: 'fixed' }] });
+  // The same for a commit on top that has no review yet.
+  const head = change(w, { 'c.txt': 'x\n' });
+  [out] = runPrinted(w, refuses(w, `commit ${head.slice(0, 10)} has no review.`));
+  answer(w, looks(out));
+  lands(w);
+});
+
+test('after only the fix commit is amended, the first finding is open again', () => {
+  const w = world();
+  change(w);
+  const { id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+  change(w, { 'b.txt': 'fixed\n' });
+  reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+  git(w.repo, 'commit', '-q', '--amend', '-m', 'fix, reworded');
+  git(w.repo, 'push', '-qf', 'origin', 'HEAD:feat');
+  const head = git(w.repo, 'rev-parse', 'HEAD');
+  refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review ${head} --after ${id}`]);
+});
+
+describe('a blocking finding in an answer that is refused', () => {
+  const json = (value) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+  const whole = (more) => (n) => json({ review: n, not_checked: [], findings: [bug], ...more });
+  const open = (report) => {
+    const w = world();
+    change(w);
+    const r = review(w, 'HEAD');
+    answer(w, r.briefs[0], report, 'first');
+    return { w, ...r };
+  };
+
+  test.each([
+    ['has a key we do not know', whole({ severity: 'high' })],
+    ['has words after the block', (n) => `${whole()(n)}\nThat is all.`],
+    ['has a block that does not parse', (n) => `\`\`\`json\n{"review": "${n}", "findings": [${JSON.stringify(bug)},]}\n\`\`\``],
+    ['has no block', () => `I found ${JSON.stringify(bug)} here.`],
+  ])('stays open after a clean review: the answer %s', (_, report) => {
+    const { w, id } = open(report);
+    reviewed(w);
+    const refused = refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+    const [out] = runPrinted(w, refused);
+    const look = out.slice(out.indexOf('[clud-bug review ')).trim();
+    expect(look).toContain('1. b.txt:1 wrong total (certain; blocks)');
+    answer(w, look, { earlier: [{ n: 1, status: 'not real', why: 'the total is right' }] });
+    lands(w);
+  });
+
+  test('stays open for a later commit with a clean review, until the owner lets it through', () => {
+    const { w } = open(whole({ severity: 'high' }));
+    change(w, { 'c.txt': 'x\n' });
+    reviewed(w);
+    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
+    lands(w, '1', '--owner', 'ship it');
+    expect(note(w, devTip(w))).toMatchObject({ owner: 'ship it', let_through: [bug] });
+  });
+
+  test.each([
+    ['a readable answer that leaves it out', {}],
+    ['another refused answer', () => 'Never mind.'],
+  ])('stays open after the same agent sends %s', (_, more) => {
+    const { w, briefs } = open(whole({ severity: 'high' }));
+    answer(w, briefs[0], more, 'first');
+    reviewed(w);
+    refuses(w, 'blocking finding still open: b.txt:1 wrong total.');
+  });
+
+  test('is shown when its parts have the wrong shape', () => {
+    const { w } = open(whole({ findings: [{ file: 5, line: 'ten', description: 'drops a row', blocks: 'true' }] }));
+    reviewed(w);
+    expect(refuses(w, 'blocking finding still open: ? ')).toContain('drops a row');
+  });
+
+  test.each([
+    ['nothing readable', () => 'All good.'],
+    ['a huge part in braces', () => `{${'a'.repeat(20_000_000)}}`],
+    ['only findings that do not block', whole({ findings: [nit], severity: 'low' })],
+  ])('is not made of an answer with %s, which a fresh review replaces', (_, report) => {
+    const { w } = open(report);
+    refuses(w, 'has no answer that counts');
+    reviewed(w);
     lands(w);
   });
 });

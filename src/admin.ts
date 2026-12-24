@@ -1,6 +1,6 @@
 // `clud-bug check` and `clud-bug init`.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
@@ -52,20 +52,21 @@ function oldHook(path: string): boolean {
   } catch {
     return false; // No file, or one that holds no hooks Claude Code can run.
   }
-  return commands.some((c) => c.includes('clud-bug') && !c.includes('clud-bug hook '));
+  // The marks older versions put in their commands. Naming clud-bug is not enough.
+  return commands.some((c) => /clud-bug-(local-review|attest)\b/.test(c));
 }
 
 /** What a version before 2.0 put in the repository, each with what to do about it. */
 function oldParts(repo: string): string[] {
   const found: string[] = [];
   const push = resolve(repo, gitOut(repo, ['rev-parse', '--git-path', 'hooks/pre-push']));
-  if (existsSync(push) && readFileSync(push, 'utf8').includes('clud-bug')) {
+  if (statSync(push, { throwIfNoEntry: false })?.isFile() && readFileSync(push, 'utf8').includes('clud-bug-pre-push-review')) {
     const shown = relative(repo, push).startsWith('..') ? push : relative(repo, push);
     const theirs = existsSync(`${push}.clud-bug-chained`) ? ', then rename pre-push.clud-bug-chained back to pre-push' : '';
     found.push(`${shown}: delete it${theirs}`);
   }
   const workflows = join(repo, '.github/workflows');
-  for (const file of existsSync(workflows) ? readdirSync(workflows).sort() : []) {
+  for (const file of statSync(workflows, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(workflows).sort() : []) {
     if (/^clud-bug-.*\.yml$/.test(file)) found.push(`.github/workflows/${file}: delete it`);
   }
   if (oldHook(join(repo, '.claude/settings.json'))) found.push('.claude/settings.json: delete the hook that calls clud-bug');
@@ -91,12 +92,13 @@ export function init(argv: string[]): void {
   const [ours, landed] = [here?.['risky'], there?.['risky']] as (Record<string, string> | undefined)[];
   const differ = ours && landed && !isDeepStrictEqual(ours, landed);
   const settings = { lands, since: tip.out.trim(), risky: { ...landed, ...ours } };
+  // Looked for first, so that a failure here leaves nothing written and init can be run again.
+  const left = oldParts(repo);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(settings, null, 2) + '\n');
   console.log(`Wrote ${SETTINGS_PATH}. Commit it and land it on ${lands}.`);
   if (differ) console.log(`"risky" differs between the file here and the one on ${lands}; kept both, this one's words where they name the same path.`);
   const dropped = Object.keys(old).filter((k) => !(k in settings));
   if (dropped.length) console.log(`Dropped from the old file: ${dropped.join(', ')}`);
-  const left = oldParts(repo);
   if (left.length) console.log(`Left by an older clud-bug, and not deleted:\n${left.map((l) => `- ${l}`).join('\n')}`);
 }
