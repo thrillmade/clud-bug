@@ -91,7 +91,7 @@ It prints what the hook couldn't save about the reviews it lands. If the note ca
 ## The other 2 commands
 
 - `clud-bug check` lists the commits on the landing branch since `since` that have no record, and who wrote each. It follows first parents, skips commits that change no files, and exits 1 if any are left. This finds work merged with GitHub's button or from another machine.
-- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped.
+- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped. It names what an older clud-bug left in the repository (a git `pre-push` hook, `.github/workflows/clud-bug-*.yml`, and a hook in `.claude/settings.json`) and says what to do with each. It deletes none of them.
 
 ## Hooks
 

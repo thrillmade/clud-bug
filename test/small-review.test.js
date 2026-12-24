@@ -22,6 +22,8 @@ const temp = () => {
   made.push(d);
   return d;
 };
+// What the hook can't save is noted in the home folder, so the tests get one of their own.
+process.env['HOME'] = temp();
 function git(repo, ...args) {
   const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);

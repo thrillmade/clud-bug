@@ -3,6 +3,24 @@
 All notable changes to clud-bug. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.0.0] — not yet published
+
+clud-bug is now a small tool that runs on your machine, inside Claude Code. It checks that work landing on a shared branch was reviewed by an agent that didn't build it. It has 4 commands: `review`, `land`, `check`, and `init`. See [the review record](docs/review-record.md).
+
+**Gone:**
+
+- Reviews on GitHub: the workflow templates, the `strict-mode-gate` action, inline comments, the check run, and the hosted notary.
+- The commands `add`, `audit`, `build-bundle`, `config`, `configure-github`, `edit-workflow`, `eval`, `list`, `post-check-run`, `post-inline-threads`, `refresh`, `remove`, `render`, `resolve-threads`, `review-done`, `review-prompt`, `select-review-event`, `update`, `update-skill-usage`, and `usage`. Each now says it is gone.
+- The old flags of `review` and `init`. `init` now only writes the settings file.
+- The bundled skills, the review fixtures, and the benchmark.
+- The library exports (`clud-bug` and `clud-bug/core`) and the `zod` dependency.
+
+**If you used 0.6.34:** before you run `clud-bug init`, delete `.github/workflows/clud-bug-review.yml`. It pins its own version, but `init` drops the settings it reads. Delete `clud-bug-audit.yml` and `clud-bug-self-update.yml` too. They use the newest version and will fail.
+
+**If you used a 0.7 preview:** delete every `.github/workflows/clud-bug-*.yml`, its git `pre-push` hook, and its commit hook in `.claude/settings.json` first. The `pre-push` hook blocks every push once `init` drops `tests` from the settings.
+
+## Not released: work on the old version after 0.7.0-rc.27
 - **A review pass now resolves to a roster entry, not a reviewer tier (#268, SPEC §2.4).** New `readRoster(repoRoot)` (`src/core/roster.ts`) parses every `.claude/agents/*.md` frontmatter into `{ name, description, model?, tools?, color?, trigger?, file }`; a malformed entry (missing `name`/`description`, unparseable YAML, a `tier` field, or a `name` that doesn't match its filename) is reported in a `problems` list naming the file and the reason — never silently dropped, and no entry's body is ever read past its frontmatter or sent anywhere. `resolveReviewPasses` (`src/core/review-plan.ts`) matches a resolved pass's role to a roster entry by exact `name`; a match's `model` is what actually dispatches the pass when the entry pins one — `model` is optional, so a model-less match still surfaces (`rosterFile` is set either way) but leaves the pass on its fallback model. The `reviewPasses.roles` config field and its beetle/wasp/mantis tiers are the pre-roster mechanism this replaces — **deprecated**, kept only as the fallback for a role the roster doesn't cover, slated for removal once the catalog ships rosters (agent-skills#180). `clud-bug review-prompt` prints which roster file each pass resolved to ("roster: `.claude/agents/<name>.md`") and prints a malformed roster file as a warning on stderr, never a crash. The baseline pass is unaffected — nothing here touches pass `count`, only which model runs it.
 - **`clud-bug config list|get|set|unset` — one schema owns every setting (#271, SPEC §1.6).** `CONFIG_KEYS` in `src/core/config-schema.ts` maps each SPEC name to its on-disk key, domain, default, owner and citation, and the command is the only writer: `review.strict_mode` and `review.auto_fix` are humans-only and are refused with a distinct exit code; unknown keys get did-you-mean; a manifest that cannot be parsed is left byte-identical (the previous reader returned an empty manifest on a parse error, so the next write deleted the user config). The refusal stops an agent that asks; the base-ref re-read and the visible diff hunk remain the real guard.
 - **`logmind-self-update.yml` shipped no failure notification, so six weeks of red went unnoticed (#333, follow-up to #284).** The workflow now ports `agent-skills`' `Notify on failure` step (`if: failure()`): it dedupes on an HTML-comment marker via `gh issue list --search`, commenting on the existing open tracker issue instead of re-filing one every week, and filters candidates to `github-actions`-authored issues only — `--search` matches any issue whose body carries the marker, and without the author filter an outsider could redirect every future failure notice onto an issue they control. `permissions:` gains `issues: write`, scoped to this workflow.

@@ -3,16 +3,9 @@ node_modules/
 *.log
 .DS_Store
 
-# TypeScript build output (v0.7.0+ — emitted by `npm run build` from src/).
-# Not checked in; recreated on every install via prepublishOnly.
+# TypeScript build output, recreated by `npm run build`.
 dist/
 *.tsbuildinfo
-
-# Codegen — version.ts is baked from package.json by scripts/gen-version.mjs
-# at every `npm run build` (prebuild) and `npm test` (pretest). Not checked
-# in to avoid main/branch drift; consumers always see the version that
-# matches the installed package.json.
-src/core/version.ts
 
 # Site (Next.js)
 site/.next/
@@ -21,11 +14,6 @@ site/next-env.d.ts
 
 # npm publish dry-runs
 *.tgz
-
-# Templates rendered for local/CI shellcheck+actionlint linting (#318).
-# scripts/check.sh renders afresh on every run, so nothing needs it tracked
-# — and a tracked copy only goes stale against templates/*.yml.tmpl.
-.ci-rendered/
 
 # The pinned actionlint that scripts/check.sh fetches when none is installed.
 .tools/
