@@ -23,11 +23,12 @@ site/next-env.d.ts
 *.tgz
 
 # Templates rendered for local/CI shellcheck+actionlint linting (#318).
-# scripts/render-ci.mjs writes here; the actionlint job in
-# .github/workflows/ci.yml renders its own throwaway copy in the runner
-# workspace instead of reading this directory, so nothing needs it tracked
+# scripts/check.sh renders afresh on every run, so nothing needs it tracked
 # — and a tracked copy only goes stale against templates/*.yml.tmpl.
 .ci-rendered/
+
+# The pinned actionlint that scripts/check.sh fetches when none is installed.
+.tools/
 
 # Editor
 .vscode/
