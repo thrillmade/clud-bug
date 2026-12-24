@@ -38,6 +38,7 @@ clud-bug
 ├── scripts
 │   ├── check-benchmark-claims.mjs
 │   ├── check-version.mjs
+│   ├── check.sh
 │   ├── fixture-check.mjs
 │   ├── gen-version.mjs
 │   ├── render-benchmark.mjs
