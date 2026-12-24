@@ -4,7 +4,7 @@ clud-bug makes sure that work landing on a shared branch was reviewed by an agen
 
 It catches mistakes, not bad intent. Someone who wants to get around it can.
 
-**Not built yet,** and only if they prove needed: landing without a pull request, a third reviewer to settle a disagreement, and skipping the review for Dependabot.
+**Not built yet,** and only if they prove needed: landing without a pull request, a third reviewer to settle a disagreement (Mantis), and skipping the review for Dependabot.
 
 ## How a change lands
 
@@ -46,7 +46,7 @@ A branch counts as a landing branch only if its own settings name it. With no se
 
 When nothing names the risk, the second brief lists the usual ones: money, sign-in, permissions, saved data, client files, a release, private material made public, and a change to the checks.
 
-The first reviewer looks for anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true. The second looks only at the named risk. How to review is up to the `reviewer` role's own instructions; clud-bug adds none.
+The first reviewer, Beetle, looks for anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true. The second, Wasp, looks only at the named risk. A second look keeps the same names. How to review is up to the `reviewer` role's own instructions; clud-bug adds none.
 
 ## What gets saved
 

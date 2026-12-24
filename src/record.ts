@@ -76,6 +76,9 @@ export function isWhole(message: string, number: string, brief: string): boolean
 }
 export const reviewOf = (number: string) => number.replace(/^(cb-[0-9a-f]{6})-\d+$/, '$1');
 
+/** A reviewer's name, for people to read: it goes by the place in the review, the number's last part. */
+export const nameOf = (number: string) => (number.endsWith('-1') ? 'Beetle' : 'Wasp');
+
 export const recordDir = (repo: string) => join(commonDir(repo), 'clud-bug');
 
 function readJson<T>(path: string): T | null {
@@ -268,7 +271,8 @@ export function readReview(repo: string, id: string): Review | null {
   const briefs = readdirSync(dir)
     .flatMap((f) => pattern.exec(f)?.[1] ?? [])
     .sort()
-    .map((n) => readBrief(repo, n)!);
+    // A reviewer's number, and so its name, comes from the file's name and never from what a file says.
+    .map((n) => ({ ...readBrief(repo, n)!, number: n }));
   const first = briefs[0];
   if (!first) return null;
 
@@ -279,7 +283,7 @@ export function readReview(repo: string, id: string): Review | null {
       { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: existsSync(refused) ? `${refused} is damaged; delete it` : 'no answer yet' };
     const a = saved.answer;
     const open = a && (a.findings.length > 0 || a.earlier.some((e) => e.status === 'still open'));
-    return { ...saved, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };
+    return { ...saved, number: b.number, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };
   });
 
   // The first reviewer is the one asked about the earlier findings.

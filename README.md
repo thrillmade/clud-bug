@@ -8,6 +8,15 @@ An agent that writes a change and then reviews it tends to miss the same things 
 
 clud-bug writes the brief for the reviewer, saves the reviewer's answer itself, and merges only when the record holds up. It runs on your machine, inside [Claude Code](https://claude.com/claude-code). It never calls a model itself.
 
+## The 2 reviewers
+
+| Name | When | What it looks for |
+|---|---|---|
+| Beetle | Every change | Anything that could break. |
+| Wasp | Only risky work | Only the named risk. |
+
+A second look at a fix keeps the same names.
+
 ## The 4 commands
 
 | Command | What it does |
@@ -46,7 +55,7 @@ You need Node 22.12 or later, git, the [GitHub CLI](https://cli.github.com) sign
    gh pr create --base dev --fill
    ```
 
-4. Get it reviewed. The command prints 2 briefs, because the repository isn't switched on yet:
+4. Get it reviewed. The command prints 2 briefs, 1 for Beetle and 1 for Wasp, because the repository isn't switched on yet:
 
    ```bash
    clud-bug review HEAD

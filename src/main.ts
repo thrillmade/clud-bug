@@ -8,7 +8,7 @@ import { check, init } from './admin.js';
 import { beforeCommand } from './guard.js';
 import { agentFinished } from './hook.js';
 import { land } from './land.js';
-import { type Brief, type Finding, listReviews, marker, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
+import { type Brief, type Finding, listReviews, marker, nameOf, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
 import { diffArgs, REPAIRS, filesIn, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
 const USAGE = `clud-bug checks that work was reviewed by another agent before it lands.
@@ -98,7 +98,7 @@ function review(argv: string[]): void {
     // One with a gap and a blocking finding can still be followed, or nothing could close the finding.
     if (before.result === 'not reviewed' && !before.findings.some((f) => f.blocks)) {
       const why = before.reviewers.flatMap((r) =>
-        r.result === 'not reviewed' ? [`${r.number}: ${r.refused ?? `not checked: ${r.answer?.not_checked.join(', ')}`}`] : []);
+        r.result === 'not reviewed' ? [`${nameOf(r.number)}, reviewer ${r.number}: ${r.refused ?? `not checked: ${r.answer?.not_checked.join(', ')}`}`] : []);
       throw new Error(`${after} is not reviewed, so there is nothing to take a second look after (${why.join('; ')})`);
     }
     if (!git(repo, ['merge-base', '--is-ancestor', before.commit, commit]).ok) {
@@ -161,7 +161,7 @@ function review(argv: string[]): void {
   for (const b of briefs) {
     if (!write(dir, `${b.number}.brief.json`, b)) throw new Error(`review number ${b.number} is taken; run it again`);
   }
-  console.log(briefs.map((b, i) => `===== brief ${i + 1} of ${briefs.length}: send it whole to its own \`reviewer\` agent =====\n${b.text}`).join('\n\n'));
+  console.log(briefs.map((b, i) => `===== brief ${i + 1} of ${briefs.length}, for ${nameOf(b.number)}: send it whole to its own \`reviewer\` agent =====\n${b.text}`).join('\n\n'));
 }
 
 async function main([command, ...rest]: string[]): Promise<void> {

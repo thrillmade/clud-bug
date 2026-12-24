@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { readReview } from '../dist/record.js';
+import { diffArgs } from '../dist/repo.js';
 
 // Each test starts many processes, and the machine may be busy.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
@@ -105,6 +106,46 @@ describe('the brief', () => {
     expect(briefs[0]).toContain(`"review": "${numbers[0]}"`);
     expect(briefs[0]).not.toMatch(/"reason"|"earlier"|say why/);
     expect(saved(repo, `${numbers[0]}.brief.json`)).toMatchObject({ commit: head, start: dev, files: ['b.txt'], text: briefs[0] });
+  });
+
+  test('is the same text to the letter, and the saved files hold the same fields', () => {
+    const { repo, dev } = repoWith();
+    const head = commit(repo, { 'b.txt': 'two\n' });
+    const { briefs, numbers } = review(repo, head, '--second', 'money');
+    const text = (number, lookFor) => [
+      `[clud-bug review ${number}] repository: ${repo}`,
+      '',
+      `Commit: ${head}`,
+      `Start: ${dev} (merge base with dev)`,
+      `Diff: git -C '${repo}' ${diffArgs(dev, head).join(' ')}`,
+      'Files:',
+      '- b.txt',
+      '',
+      `Look for: ${lookFor}`,
+      '',
+      'End your report with 1 JSON block in this format, with nothing after it. An empty list means none. "not_checked" is for parts of the change you could not read or check, not tests to run elsewhere (say that in "sure").',
+      '```json',
+      '{',
+      `  "review": "${number}",`,
+      '  "not_checked": ["<a part of the change you could not read or check>"],',
+      '  "findings": [{"file": "<path>", "line": <number or null>, "breaks": "<what breaks>", "sure": "<how sure>", "blocks": <true or false>}]',
+      '}',
+      '```',
+    ].join('\n');
+    expect(briefs).toEqual([
+      text(numbers[0], 'anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true.'),
+      text(numbers[1], 'only this risk: money.'),
+    ]);
+    for (const [i, number] of numbers.entries()) {
+      const stored = { number, commit: head, start: dev, files: ['b.txt'], after: null, askReason: false, risks: ['money'], earlier: [], text: briefs[i] };
+      expect(saved(repo, `${number}.brief.json`)).toStrictEqual(stored);
+    }
+    finish(repo, briefs[0], clean(numbers[0]));
+    expect(saved(repo, `${numbers[0]}.answer.json`)).toStrictEqual({
+      number: numbers[0], agent: 'agent1', role: 'reviewer', model: 'model-x', asked: briefs[0], report: clean(numbers[0]),
+      answer: { not_checked: [], findings: [], reason: null, earlier: [] },
+    });
+    expect(readdirSync(folder(repo)).sort()).toEqual([`${numbers[0]}.answer.json`, `${numbers[0]}.brief.json`, `${numbers[1]}.brief.json`].sort());
   });
 
   test('says what "not_checked" is for', () => {
@@ -584,7 +625,7 @@ describe('a second look', () => {
   test('is refused after a review that did not happen, or for a commit that does not build on it', () => {
     const { repo, head, number } = open();
     const fix = commit(repo, { 'a.txt': 'fixed\n' });
-    expect(run(repo, 'review', fix, '--after', number).stderr).toMatch(/is not reviewed.*no answer yet/);
+    expect(run(repo, 'review', fix, '--after', number).stderr).toContain(`${idOf(number)} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: no answer yet)`);
     expect(run(repo, 'review', fix, '--after', 'cb-000000').stderr).toMatch(/there is no review/);
     finish(repo, saved(repo, `${number}.brief.json`).text, clean(number));
     git(repo, 'reset', '-q', '--hard', `${head}~1`);

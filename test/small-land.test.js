@@ -110,7 +110,7 @@ describe('land judges by what GitHub has now', () => {
     const head = change(w);
     reviewed(w);
     moveDev(w, { [SETTINGS]: JSON.stringify({ lands: 'dev', since: w.since, risky: { '*.txt': 'money' } }) });
-    refuses(w, ['had 1 reviewer and this needs 2 (money).', `Next: clud-bug review ${head} --second 'money'`]);
+    refuses(w, ['had 1 reviewer, Beetle, and this needs 2, with Wasp (money).', `Next: clud-bug review ${head} --second 'money'`]);
     reviewed(w, ['HEAD', '--second', 'money']);
     lands(w);
   });
@@ -179,14 +179,51 @@ describe('land refuses', () => {
     change(w);
     const { briefs, id } = review(w, 'HEAD', '--second', 'money');
     briefs.forEach((b) => answer(w, b, {}, 'one-agent'));
-    refuses(w, [`the same agent answered twice for review ${id}.`, 'give each brief its own agent']);
+    refuses(w, [`the same agent answered as both Beetle and Wasp for review ${id}.`, 'give each brief its own agent']);
+  });
+
+  test('a risky change, where Beetle and Wasp are named on the briefs and the one without an answer is named', () => {
+    const w = world({ settings: { risky: { '*.txt': 'money' } } });
+    change(w);
+    const r = run(w, 'review', 'HEAD');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.match(/^===== brief .*$/gm)).toEqual([
+      '===== brief 1 of 2, for Beetle: send it whole to its own `reviewer` agent =====',
+      '===== brief 2 of 2, for Wasp: send it whole to its own `reviewer` agent =====',
+    ]);
+    const [first, second] = r.stdout.trim().split(/^===== brief .*$/m).map((s) => s.trim()).filter(Boolean);
+    const number = /^\[clud-bug review (\S+)\]/.exec(second)[1];
+    answer(w, first);
+    const said = refuses(w, `Wasp, reviewer ${number}, has no answer that counts (no answer yet).`);
+    expect(said).not.toContain('Beetle');
   });
 
   test('a reviewer with no answer', () => {
     const w = world();
     change(w);
     const { numbers } = review(w, 'HEAD');
-    refuses(w, [`reviewer ${numbers[0]} has no answer that counts (no answer yet).`, 'send each brief to a new agent']);
+    refuses(w, [`Beetle, reviewer ${numbers[0]}, has no answer that counts (no answer yet).`, 'send each brief to a new agent']);
+  });
+
+  /** A review whose only saved answer is a refused file that names no reviewer. */
+  function nameless() {
+    const w = world();
+    const head = change(w);
+    const { id, numbers } = review(w, 'HEAD');
+    writeFileSync(join(w.repo, '.git', 'clud-bug', `${numbers[0]}.refused.json`), '{"report": null}');
+    return { w, head, id, number: numbers[0] };
+  }
+
+  test('a saved file with no number, naming the reviewer all the same', () => {
+    const { w, head, number } = nameless();
+    refuses(w, [`Beetle, reviewer ${number}, has no answer that counts (`, `Next: clud-bug review ${head}\n`]);
+  });
+
+  test('a second look after a saved file with no number, naming the reviewer all the same', () => {
+    const { w, id, number } = nameless();
+    const r = run(w, 'review', change(w, { 'b.txt': 'more\n' }), '--after', id);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${id} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: `);
   });
 
   test('a part that was not checked', () => {
