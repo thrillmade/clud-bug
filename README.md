@@ -9,6 +9,8 @@ Four baseline skills ship by default — covering bug-finding, evidence-based re
 
 One command to install. The first PR you open afterwards gets a real review back — typically within two minutes.
 
+> Version 2.0.0, not yet published, is a much smaller tool that runs only on your machine. [The review record](docs/review-record.md) describes it. The rest of this page is about the versions before it.
+
 ## Quickstart
 
 ```bash

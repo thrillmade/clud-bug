@@ -31,6 +31,7 @@ clud-bug
 │   ├── decisions-archive.md
 │   ├── decisions.md
 │   ├── file-structure.md
+│   ├── review-record.md
 │   └── timeline.md
 ├── fixtures
 │   ├── agents
@@ -55,7 +56,16 @@ clud-bug
 │   └── vercel.json
 ├── src
 │   ├── cli
-│   └── core
+│   ├── core
+│   ├── admin.ts
+│   ├── guard.ts
+│   ├── hook.ts
+│   ├── land.ts
+│   ├── main.ts
+│   ├── record.ts
+│   ├── repo.ts
+│   ├── shell.ts
+│   └── wrote.ts
 ├── templates
 │   ├── skills
 │   ├── audit.yml.tmpl
@@ -121,6 +131,11 @@ clud-bug
 │   ├── skills-base-ref.test.js
 │   ├── skills-frontmatter.test.js
 │   ├── skills.test.js
+│   ├── small-gh.mjs
+│   ├── small-guard.test.js
+│   ├── small-kit.js
+│   ├── small-land.test.js
+│   ├── small-review.test.js
 │   ├── spec-version.test.js
 │   ├── strict-mode-gate-base-ref.test.js
 │   ├── strict-mode-gate-ci-lint.test.js

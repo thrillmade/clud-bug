@@ -13,8 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12
+## 2026-12 (4 decisions)
 
+- **2026-12-24** — A blocking finding stays open until its own chain closes it, and land reads every check run *(feat/review-record)* — [decisions-branches/feat__review-record.md](decisions-branches/feat__review-record.md)
+- *... 2 more decisions ...*
 - **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
 ## 2026-09 (18 decisions)

@@ -1,0 +1,774 @@
+// `land`, `check`, and `init`, run as commands against a bare origin and a stand-in gh.
+// Needs `npm run build` first: this runs dist/main.js.
+
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test, vi } from 'vitest';
+import { answer, change, cleanUp, commit, gh, git, MAIN, moveDev, pr, review, reviewed, run, SETTINGS, temp, world, write } from './small-kit.js';
+
+// Each test starts many processes, and the machine may be busy.
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
+
+afterAll(cleanUp);
+
+const bug = { file: 'b.txt', line: 1, breaks: 'wrong total', sure: 'certain', blocks: true };
+const nit = { ...bug, breaks: 'odd name', blocks: false };
+const merges = (w) => gh(w).calls.filter((c) => c[1] === 'merge');
+const note = (w, sha) => JSON.parse(git(w.repo, 'notes', '--ref=clud-bug', 'show', sha));
+const noNotes = (w) => expect(git(w.repo, 'notes', '--ref=clud-bug', 'list')).toBe('');
+const devTip = (w) => git(w.origin, 'rev-parse', 'dev');
+
+/** `land 1` refuses, says `what`, and merges nothing. */
+function refuses(w, what, ...args) {
+  const before = devTip(w);
+  const r = run(w, 'land', '1', ...args);
+  expect(r.status, r.stdout).toBe(1);
+  expect(r.stderr).toMatch(/clud-bug: not landing pull request 1:\n- /);
+  for (const expected of [what].flat()) expect(r.stderr).toContain(expected);
+  expect(merges(w)).toEqual([]);
+  expect(devTip(w)).toBe(before);
+  return r.stderr;
+}
+function lands(w, ...args) {
+  const r = run(w, 'land', ...(args.length ? args : ['1']));
+  expect(r.status, r.stderr).toBe(0);
+  return r.stdout;
+}
+
+describe('a reviewed change', () => {
+  test('is squashed at the exact commit, noted on both commits, with the small findings to file', () => {
+    const w = world();
+    const head = change(w);
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [nit] }]);
+    const start = git(w.repo, 'rev-parse', 'origin/dev');
+    const out = lands(w);
+    expect(merges(w)).toEqual([['pr', 'merge', '1', '--squash', '--match-head-commit', head]]);
+    expect(out).toContain(`Merged pull request 1 into dev as ${devTip(w)}.`);
+    expect(out).toContain('GitHub ran no checks on this commit.');
+    expect(out).toContain('File these:\n- b.txt:1 odd name');
+    for (const sha of [head, devTip(w)]) {
+      expect(note(w, sha)).toMatchObject({
+        review: id, commit: head, start, files: ['b.txt'], result: 'findings',
+        findings: [nit], reason: null, after: null, owner: null, before: [],
+        reviewers: [{ agent: `agent-${id}-1`, role: 'reviewer', model: null }],
+      });
+    }
+  });
+
+  test('takes --merge, --subject, and --body-file, and a branch name', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    const body = join(temp(), 'body.txt');
+    writeFileSync(body, 'why');
+    lands(w, 'feat', '--merge', '--subject', 'Add b', '--body-file', body);
+    expect(merges(w)[0]).toContain('--merge');
+    expect(merges(w)[0]).not.toContain('--squash');
+    expect(gh(w).prs[1].body).toBe('why');
+    expect(git(w.origin, 'log', '-1', '--format=%s', 'dev')).toBe('Add b');
+  });
+
+  test('lands after the landing branch was merged into it, more than once', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w);
+    for (const file of ['x.txt', 'y.txt']) {
+      moveDev(w, { [file]: 'x\n' });
+      git(w.repo, 'fetch', '-q');
+      git(w.repo, 'merge', '-q', '--no-edit', 'origin/dev');
+      git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    }
+    lands(w);
+    expect(note(w, devTip(w)).review).toBe(id);
+  });
+
+  test('shows the lines the hook left about the reviews being landed, and no others', () => {
+    const w = world();
+    change(w);
+    const { briefs, numbers } = reviewed(w);
+    answer(w, briefs[0], { findings: [bug] }, 'another-agent');
+    write(w.repo, { '.git/clud-bug/problems.log': `${readFileSync(join(w.repo, '.git/clud-bug/problems.log'), 'utf8')}an unrelated line about cb-000000-1\n` });
+    const r = run(w, 'land', '1');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain(`a later answer for ${numbers[0]} was not saved`);
+    expect(r.stderr).not.toContain('unrelated');
+  });
+});
+
+describe('land judges by what GitHub has now', () => {
+  test('a commit pushed after the review, with the second look to ask for', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w);
+    const head = change(w, { 'c.txt': 'x\n' });
+    refuses(w, [`commit ${head.slice(0, 10)} has no review.`, `Next: clud-bug review ${head} --after ${id}`]);
+  });
+
+  test('settings that changed on origin, which this clone has not seen', () => {
+    const w = world();
+    const head = change(w);
+    reviewed(w);
+    moveDev(w, { [SETTINGS]: JSON.stringify({ lands: 'dev', since: w.since, risky: { '*.txt': 'money' } }) });
+    refuses(w, ['had 1 reviewer and this needs 2 (money).', `Next: clud-bug review ${head} --second 'money'`]);
+    reviewed(w, ['HEAD', '--second', 'money']);
+    lands(w);
+  });
+});
+
+describe('land refuses', () => {
+  test('main, whatever was reviewed', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    pr(w, { base: 'main' });
+    refuses(w, ['main and master are refused', 'Next: gh pr edit 1 --base dev']);
+  });
+
+  test('a base that is not the landing branch', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    git(w.repo, 'push', '-q', 'origin', 'origin/dev:refs/heads/other');
+    pr(w, { base: 'other' });
+    refuses(w, ["it goes into other, which can't be landed into (its settings don't name it)", 'Next: gh pr edit 1 --base dev']);
+  });
+
+  test('a commit with no review, and every other reason at the same time', () => {
+    const w = world();
+    const head = change(w);
+    pr(w, { checks: [{ name: 'ci', workflowName: 'w', status: 'COMPLETED', conclusion: 'FAILURE' }] });
+    refuses(w, [`has no review.\n  Next: clud-bug review ${head}\n`, 'GitHub check "w / ci" failed.\n  Next: gh pr checks 1']);
+  });
+
+  test('a merge that carries an edit of its own', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    moveDev(w, { 'x.txt': 'x\n' });
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'merge', '-q', '--no-commit', 'origin/dev');
+    commit(w.repo, { 'sneaked.txt': 'x\n' });
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    refuses(w, 'has no review');
+  });
+
+  test('a clean merge of some other branch', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    git(w.repo, 'checkout', '-qb', 'side', 'origin/dev');
+    commit(w.repo, { 's.txt': 'x\n' });
+    git(w.repo, 'checkout', '-q', 'feat');
+    git(w.repo, 'merge', '-q', '--no-edit', 'side');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    refuses(w, 'has no review');
+  });
+
+  test('a file list that does not match the change', () => {
+    const w = world();
+    const head = change(w);
+    const { numbers } = reviewed(w);
+    const path = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.brief.json`);
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), files: [] }));
+    refuses(w, ["covered don't match the change now", `Next: clud-bug review ${head}`]);
+  });
+
+  test('the same agent counted twice', () => {
+    const w = world();
+    change(w);
+    const { briefs, id } = review(w, 'HEAD', '--second', 'money');
+    briefs.forEach((b) => answer(w, b, {}, 'one-agent'));
+    refuses(w, [`the same agent answered twice for review ${id}.`, 'give each brief its own agent']);
+  });
+
+  test('a reviewer with no answer', () => {
+    const w = world();
+    change(w);
+    const { numbers } = review(w, 'HEAD');
+    refuses(w, [`reviewer ${numbers[0]} has no answer that counts (no answer yet).`, 'send each brief to a new agent']);
+  });
+
+  test('a part that was not checked', () => {
+    const w = world();
+    change(w);
+    reviewed(w, ['HEAD'], [{ not_checked: ['b.txt'] }]);
+    refuses(w, 'has no answer that counts (not checked: b.txt)');
+  });
+
+  test('a closed pull request', () => {
+    const w = world();
+    change(w);
+    pr(w, { state: 'CLOSED' });
+    refuses(w, 'it is closed.\n  Next: gh pr reopen 1');
+  });
+});
+
+describe('a blocking finding', () => {
+  const open = () => {
+    const w = world();
+    change(w);
+    const r = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    return { w, ...r };
+  };
+
+  test('refuses', () => {
+    const { w, id } = open();
+    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+  });
+
+  test("goes through with the owner's words, which are saved", () => {
+    const { w } = open();
+    lands(w, '1', '--owner', 'ship it');
+    expect(note(w, devTip(w))).toMatchObject({ owner: 'ship it', findings: [bug] });
+  });
+
+  test("is all the owner's words let through", () => {
+    const { w } = open();
+    pr(w, { checks: [{ context: 'lint', state: 'ERROR' }] });
+    expect(refuses(w, 'GitHub check "lint" failed', '--owner', 'ship it')).not.toContain('wrong total');
+  });
+
+  test('stays open when the same commit is reviewed again', () => {
+    const w = world();
+    change(w);
+    // The first review has a gap, so the second one is the better of the two.
+    reviewed(w, ['HEAD'], [{ findings: [bug], not_checked: ['b.txt'] }]);
+    reviewed(w);
+    refuses(w, 'blocking finding still open');
+  });
+
+  test('closes with a second look at the fix, and the note holds both', () => {
+    const { w, id } = open();
+    const head = change(w, { 'b.txt': 'fixed\n' });
+    reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    lands(w);
+    expect(note(w, head)).toMatchObject({ after: id, result: 'clean', before: [{ review: id, findings: [bug] }] });
+  });
+});
+
+describe('a missing reason', () => {
+  const big = 'x\n'.repeat(20);
+  const keeps = { base: { 'docs/decisions-branches/dev.md': 'x\n' } };
+  const open = (reason) => {
+    const w = world(keeps);
+    change(w, { 'b.js': big });
+    const r = reviewed(w, ['HEAD'], [{ reason }]);
+    return { w, ...r };
+  };
+
+  test('refuses', () => {
+    const { w, id } = open({ status: 'missing' });
+    refuses(w, ["the change doesn't say why it was made.", 'Add a file in docs/decisions-branches/ and commit.', `Next: clud-bug review HEAD --after ${id}`]);
+  });
+
+  test.each([{ status: 'written' }, { status: 'not needed', why: 'generated' }])('%o lands', (reason) => {
+    lands(open(reason).w);
+  });
+
+  test('is asked about again in a second look, whose answer counts', () => {
+    const { w, id } = open({ status: 'missing' });
+    change(w, { 'c.txt': 'x\n' });
+    const { briefs } = review(w, 'HEAD', '--after', id);
+    expect(briefs[0]).toContain('does the change say why it was made?');
+    answer(w, briefs[0], { reason: { status: 'written' } });
+    lands(w);
+  });
+
+  test('is not asked again once a decision file is in the fix', () => {
+    const { w, id } = open({ status: 'missing' });
+    change(w, { 'docs/decisions-branches/feat.md': 'why\n' });
+    const { briefs } = reviewed(w, ['HEAD', '--after', id]);
+    expect(briefs[0]).not.toContain('say why');
+    lands(w);
+  });
+
+  test('is asked in a second look when the fix is what makes one needed', () => {
+    const w = world(keeps);
+    change(w);
+    const { id } = reviewed(w);
+    change(w, { 'b.js': big });
+    expect(review(w, 'HEAD', '--after', id).briefs[0]).toContain('say why');
+  });
+
+  test('refuses when a reason became needed and nobody was asked', () => {
+    const w = world();
+    const head = change(w, { 'b.js': big });
+    reviewed(w);
+    moveDev(w, { 'docs/decisions-branches/dev.md': 'x\n' });
+    refuses(w, ['the change needs a reason and no reviewer was asked for one.', `Next: clud-bug review ${head}`]);
+  });
+});
+
+describe("GitHub's checks", () => {
+  const ran = (conclusion, startedAt, status = 'COMPLETED') => ({ name: 'ci', workflowName: 'w', status, conclusion, startedAt });
+  const open = (checks) => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    pr(w, { checks });
+    return w;
+  };
+
+  test.each([
+    ['failed', [ran('FAILURE', '2')], 'GitHub check "w / ci" failed'],
+    ['was cancelled', [ran('CANCELLED', '2')], 'failed'],
+    ['is still running', [ran('', '2', 'IN_PROGRESS')], 'GitHub check "w / ci" hasn\'t finished.\n  Next: gh pr checks 1 --watch && clud-bug land 1'],
+    ['failed on its latest run', [ran('FAILURE', '2'), ran('SUCCESS', '1')], 'failed'],
+    ['is a pending status', [{ context: 'deploy', state: 'PENDING' }], "hasn't finished"],
+  ])('refuse one that %s', (_, checks, what) => {
+    refuses(open(checks), what);
+  });
+
+  test('pass when the latest of each passed or was skipped', () => {
+    const w = open([ran('SUCCESS', '2'), ran('FAILURE', '1'), { name: 'x', status: 'COMPLETED', conclusion: 'SKIPPED' }, { context: 'deploy', state: 'SUCCESS' }]);
+    expect(lands(w)).not.toContain('ran no checks');
+  });
+});
+
+describe('the merge and the note', () => {
+  const ready = () => {
+    const w = world();
+    const head = change(w);
+    reviewed(w);
+    return { w, head };
+  };
+  const button = (w, head) => {
+    const r = spawnSync('gh', ['pr', 'merge', '1', '--merge', '--match-head-commit', head], { env: w.env, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+  };
+
+  test('says so when GitHub does not merge, and writes no note', () => {
+    const { w } = ready();
+    pr(w, { refuse: 'Pull request is not mergeable' });
+    const r = run(w, 'land', '1');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('GitHub did not merge pull request 1: Pull request is not mergeable. Run: gh pr view 1');
+    noNotes(w);
+  });
+
+  test('trusts GitHub over gh when the merge went through anyway', () => {
+    const { w, head } = ready();
+    pr(w, { failAfter: 'could not delete the branch' });
+    lands(w);
+    expect(note(w, head).commit).toBe(head);
+  });
+
+  test('says what to run when the note cannot be written, and that writes only the note', () => {
+    const { w, head } = ready();
+    write(w.repo, { '.git/refs/notes/clud-bug.lock': '' });
+    const r = run(w, 'land', '1');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/merged as \w+, but its note could not be written \([\s\S]*Run: clud-bug land 1/);
+    rmSync(join(w.repo, '.git/refs/notes/clud-bug.lock'));
+    expect(lands(w)).toMatch(/had already merged as \w+. Its note is written./);
+    expect(merges(w)).toHaveLength(1);
+    expect(note(w, head).commit).toBe(head);
+    expect(note(w, devTip(w)).commit).toBe(head);
+    // Once more changes nothing.
+    const notes = git(w.repo, 'rev-parse', 'refs/notes/clud-bug');
+    lands(w);
+    expect(git(w.repo, 'rev-parse', 'refs/notes/clud-bug')).toBe(notes);
+  });
+
+  test("writes a missing note for a merge made with GitHub's button, but only for a review that holds up", () => {
+    const good = ready();
+    button(good.w, good.head);
+    lands(good.w);
+    expect(note(good.w, good.head).commit).toBe(good.head);
+
+    const w = world();
+    button(w, change(w));
+    const r = run(w, 'land', '1');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('has no review');
+    noNotes(w);
+  });
+
+  test('a pull request that changes no files needs no review', () => {
+    const w = world();
+    change(w, {});
+    expect(lands(w)).toContain('It changes no files, so it needed no review.');
+    noNotes(w);
+  });
+});
+
+describe('check', () => {
+  test('lists, with who wrote them, the commits with no record, and no others', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    lands(w);
+    // Switching on came after `since` and has no record.
+    let r = run(w, 'check');
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/^On dev, with no record:\n\w+ {2}Tess {2}\S+ {2}switch on\n$/);
+
+    // A commit that changes no files stays out.
+    moveDev(w, {});
+    const direct = moveDev(w, { 'd.txt': 'x\n' });
+    r = run(w, 'check');
+    expect(r.stdout.split('\n').filter(Boolean)).toHaveLength(3);
+    expect(r.stdout).toContain(direct.slice(0, 7));
+
+    // So do the side commits of a merge.
+    git(w.repo, 'checkout', '-qb', 'side', 'origin/dev');
+    commit(w.repo, { 's.txt': 'x\n' }, 'side work');
+    git(w.repo, 'checkout', '-qb', 'tmp', 'origin/dev');
+    git(w.repo, 'merge', '-q', '--no-ff', '-m', 'button merge', 'side');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:dev');
+    r = run(w, 'check');
+    expect(r.stdout).toContain('button merge');
+    expect(r.stdout).not.toContain('side work');
+  });
+
+  test('exits 0 when every commit has a record', () => {
+    const w = world();
+    git(w.repo, 'notes', '--ref=clud-bug', 'add', '-m', '{}', 'origin/dev');
+    expect(run(w, 'check')).toMatchObject({ status: 0, stdout: 'Every commit on dev has a record.\n' });
+  });
+
+  test('says when the repository is not switched on', () => {
+    const w = world({ settings: null });
+    expect(run(w, 'check').stderr).toContain('not switched on. Run: clud-bug init');
+  });
+});
+
+describe('init', () => {
+  const read = (w) => JSON.parse(readFileSync(join(w.repo, SETTINGS), 'utf8'));
+
+  test('writes the 3 settings and nothing else, from the branch on origin', () => {
+    const w = world({ settings: null });
+    const tip = moveDev(w, { 'x.txt': 'x\n' });
+    const r = run(w, 'init');
+    expect(r.status, r.stderr).toBe(0);
+    expect(read(w)).toEqual({ lands: 'dev', since: tip, risky: {} });
+    expect(git(w.repo, 'status', '--porcelain', '-uall')).toBe(`?? ${SETTINGS}`);
+    expect(r.stdout).not.toContain('Dropped');
+  });
+
+  test('replaces an older file and says what it dropped', () => {
+    const w = world({ settings: null });
+    write(w.repo, { [SETTINGS]: JSON.stringify({ strict: true, model: 'x', risky: { 'db/**': 'data' } }) });
+    expect(run(w, 'init').stdout).toContain('Dropped from the old file: strict, model');
+    expect(read(w)).toMatchObject({ lands: 'dev', risky: { 'db/**': 'data' } });
+  });
+
+  test('never replaces a file with since, here or on the landing branch', () => {
+    const w = world();
+    git(w.repo, 'checkout', '-q', 'dev');
+    expect(run(w, 'init').stderr).toContain('already has "since", so it is never replaced');
+    rmSync(join(w.repo, SETTINGS));
+    expect(run(w, 'init').status).toBe(1);
+    expect(existsSync(join(w.repo, SETTINGS))).toBe(false);
+  });
+
+  test('refuses main, a branch origin does not have, and a file it cannot read', () => {
+    const w = world({ settings: null });
+    expect(run(w, 'init', '--lands', 'main').stderr).toContain('main and master are refused');
+    expect(run(w, 'init', '--lands', 'join').stderr).toContain('origin has no join branch. Run: git push -u origin join');
+    write(w.repo, { [SETTINGS]: '{ nope' });
+    expect(run(w, 'init').stderr).toContain('is not a JSON object');
+    expect(readdirSync(join(w.repo, '.claude/skills'))).toEqual(['.clud-bug.json']);
+    expect(readFileSync(join(w.repo, SETTINGS), 'utf8')).toBe('{ nope');
+  });
+});
+
+describe('a blocking finding stays open until a later look in its own chain', () => {
+  const found = (w) => reviewed(w, ['HEAD'], [{ findings: [bug] }]).id;
+
+  test('though a later commit got a clean review', () => {
+    const w = world();
+    change(w);
+    const a = found(w);
+    change(w, { 'c.txt': 'x\n' });
+    reviewed(w);
+    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${a}`]);
+  });
+
+  test('though the other review of that commit got a clean second look', () => {
+    const w = world();
+    change(w);
+    const a = found(w);
+    const b = reviewed(w).id;
+    change(w, { 'b.txt': 'fixed\n' });
+    const { briefs } = reviewed(w, ['HEAD', '--after', b], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    // The second look is told about everything open in the change.
+    expect(briefs[0]).toContain('1. b.txt:1 wrong total');
+    refuses(w, ['blocking finding still open', `Next: clud-bug review HEAD --after ${a}`]);
+    reviewed(w, ['HEAD', '--after', a], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    lands(w);
+  });
+
+  test('when the commit on top has no review, which names that look', () => {
+    const w = world();
+    change(w);
+    const a = found(w);
+    change(w, { 'c.txt': 'x\n' });
+    reviewed(w);
+    const head = change(w, { 'd.txt': 'x\n' });
+    refuses(w, [`Next: clud-bug review ${head} --after ${a}`]);
+  });
+
+  test("and the note holds what the owner's words let through", () => {
+    const w = world();
+    change(w);
+    found(w);
+    change(w, { 'c.txt': 'x\n' });
+    reviewed(w);
+    lands(w, '1', '--owner', 'ship it');
+    expect(note(w, devTip(w))).toMatchObject({ owner: 'ship it', let_through: [bug] });
+  });
+
+  test('also from a review with a gap, which can be followed', () => {
+    const w = world();
+    change(w);
+    const a = reviewed(w, ['HEAD'], [{ findings: [bug], not_checked: ['b.txt'] }]).id;
+    change(w, { 'b.txt': 'fixed\n' });
+    reviewed(w, ['HEAD', '--after', a], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    reviewed(w);
+    lands(w);
+  });
+});
+
+describe('a finding that arrives after the second look was asked for', () => {
+  test('stays open, is listed for the next look, and closes there', () => {
+    const w = world();
+    change(w);
+    const { briefs, id } = review(w, 'HEAD', '--second', 'money');
+    answer(w, briefs[0], { findings: [bug] });
+    change(w, { 'b.txt': 'fixed\n' });
+    const second = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]).id;
+    const late = { ...bug, breaks: 'loses the order' };
+    answer(w, briefs[1], { findings: [late] });
+    const refused = refuses(w, ['blocking finding still open: b.txt:1 loses the order.', `Next: clud-bug review HEAD --after ${second}`]);
+    expect(refused).not.toContain('wrong total');
+    change(w, { 'b.txt': 'fixed again\n' });
+    const [out] = runPrinted(w, refused);
+    const next = out.slice(out.indexOf('[clud-bug review ')).trim();
+    expect(next).toContain('1. b.txt:1 loses the order');
+    expect(next).not.toContain('wrong total');
+    answer(w, next, { earlier: [{ n: 1, status: 'fixed' }] });
+    lands(w);
+  });
+});
+
+describe('a second look that was not reviewed', () => {
+  test.each([['never answered', null], ['had a gap', { not_checked: ['b.txt'], earlier: [{ n: 1, status: 'fixed' }] }]])('can be asked for again: it %s', (_, more) => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    change(w, { 'b.txt': 'fixed\n' });
+    const first = review(w, 'HEAD', '--after', id);
+    if (more) answer(w, first.briefs[0], more);
+    reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    lands(w);
+  });
+});
+
+/** Runs each command `land` printed after "Next:", as printed. */
+function runPrinted(w, stderr) {
+  const bin = temp();
+  writeFileSync(join(bin, 'clud-bug'), `#!/bin/sh\nexec '${process.execPath}' '${MAIN}' "$@"\n`);
+  chmodSync(join(bin, 'clud-bug'), 0o755);
+  const commands = [...new Set([...stderr.matchAll(/^ *Next: (.+)$/gm)].map((m) => m[1]))];
+  expect(commands.length, stderr).toBeGreaterThan(0);
+  return commands.map((command) => {
+    const r = spawnSync('/bin/sh', ['-c', command], { cwd: w.repo, encoding: 'utf8', env: { ...w.env, PATH: `${bin}:${w.env.PATH}` } });
+    expect(r.status, `${command}\n${r.stderr}`).toBe(0);
+    return r.stdout;
+  });
+}
+
+describe('every command land prints runs as printed', () => {
+  const keeps = { base: { 'docs/decisions-branches/dev.md': 'x\n' } };
+  const ready = () => {
+    const w = world();
+    change(w);
+    return w;
+  };
+  test.each([
+    ['a finding, once fixed', () => {
+      const w = ready();
+      reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+      return [w, () => change(w, { 'b.txt': 'fixed\n' })];
+    }],
+    ['a missing reason, once written', () => {
+      const w = world(keeps);
+      change(w, { 'b.js': 'x\n'.repeat(20) });
+      reviewed(w, ['HEAD'], [{ reason: { status: 'missing' } }]);
+      return [w, () => change(w, { 'docs/decisions-branches/feat.md': 'why\n' })];
+    }],
+    ['a reviewer of a second look with no answer', () => {
+      const w = ready();
+      const { id } = reviewed(w, ['HEAD'], [{ findings: [nit] }]);
+      change(w, { 'b.txt': 'more\n' });
+      review(w, 'HEAD', '--after', id);
+      return [w];
+    }],
+    ['a second look with 1 reviewer that now needs 2', () => {
+      const w = ready();
+      const { id } = reviewed(w);
+      change(w, { 'b.txt': 'more\n' });
+      reviewed(w, ['HEAD', '--after', id]);
+      moveDev(w, { [SETTINGS]: JSON.stringify({ lands: 'dev', since: w.since, risky: { '*.txt': "money, $HOME and 'quotes'" } }) });
+      return [w];
+    }],
+    ['a commit with no review', () => {
+      const w = ready();
+      reviewed(w);
+      change(w, { 'c.txt': 'x\n' });
+      return [w];
+    }],
+    ['a running check and a closed pull request', () => {
+      const w = ready();
+      reviewed(w);
+      pr(w, { checks: [{ name: 'ci', workflowName: 'w', status: 'IN_PROGRESS', conclusion: '' }] });
+      return [w];
+    }],
+    ['a closed pull request', () => {
+      const w = ready();
+      reviewed(w);
+      pr(w, { state: 'CLOSED' });
+      return [w];
+    }],
+    ['the wrong base', () => {
+      const w = ready();
+      reviewed(w);
+      pr(w, { base: 'main' });
+      return [w];
+    }],
+  ])('%s', (_, setUp) => {
+    const [w, first] = setUp();
+    const r = run(w, 'land', '1');
+    expect(r.status, r.stdout).toBe(1);
+    first?.();
+    runPrinted(w, r.stderr);
+  });
+});
+
+describe("GitHub's checks, by event", () => {
+  const ran = (event, conclusion, startedAt, status = 'COMPLETED') => ({ name: 'ci', workflowName: 'w', event, status, conclusion, startedAt });
+  const open = (more) => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    pr(w, more);
+    return w;
+  };
+
+  test('a pull_request run that failed is not hidden by a later push run that passed', () => {
+    refuses(open({ checks: [ran('pull_request', 'FAILURE', '1'), ran('push', 'SUCCESS', '2')] }), 'GitHub check "w / ci" failed');
+  });
+
+  test('a run still going is not hidden by a later one that passed', () => {
+    refuses(open({ checks: [ran('push', '', '1', 'IN_PROGRESS'), ran('push', 'SUCCESS', '2')] }), 'hasn\'t finished');
+  });
+
+  test('checks that show up on the second look count', () => {
+    refuses(open({ later: [ran('push', 'FAILURE', '1')] }), 'GitHub check "w / ci" failed');
+  });
+});
+
+describe('the settings file', () => {
+  const file = (w, more) => JSON.stringify({ lands: 'dev', since: w.since, ...more });
+  const push = (w, branch, body) => {
+    git(w.repo, 'checkout', '-qb', `tmp-${branch}`, 'origin/dev');
+    commit(w.repo, { [SETTINGS]: body });
+    git(w.repo, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+    git(w.repo, 'checkout', '-q', 'feat');
+  };
+
+  test('a pull request into dev is refused when another branch names itself', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    push(w, 'join', file(w, { lands: 'join' }));
+    refuses(w, ['join is the landing branch', 'Next: gh pr edit 1 --base join']);
+  });
+
+  test.each([
+    ['not valid', () => '{ nope', 'is not a JSON object'],
+    ['a bad "risky"', (w) => file(w, { risky: ['a'] }), '"risky"'],
+    ['another landing branch', (w) => file(w, { lands: 'join' }), 'it would name join'],
+  ])('is refused when the change makes it %s', (_, body, what) => {
+    const w = world();
+    change(w, { [SETTINGS]: body(w) });
+    reviewed(w);
+    refuses(w, ['the change to .claude/skills/.clud-bug.json', what]);
+  });
+
+  test.each([
+    ['not valid', () => '{ nope'],
+    ['a bad "risky"', (w) => file(w, { risky: ['a'] })],
+  ])('that is broken on dev can be repaired through land: %s', (_, body) => {
+    const w = world();
+    moveDev(w, { [SETTINGS]: body(w) });
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'merge', '-q', '--no-edit', 'origin/dev');
+    change(w, { [SETTINGS]: file(w) });
+    const { briefs } = reviewed(w);
+    expect(briefs).toHaveLength(2);
+    expect(lands(w)).toContain('This change repairs it, so it is judged by the settings in the change.');
+  });
+});
+
+describe('a broken settings file on dev', () => {
+  test('is not repaired by an old good copy the change never touched', () => {
+    const w = world();
+    change(w);
+    moveDev(w, { [SETTINGS]: '{ nope' });
+    git(w.repo, 'fetch', '-q');
+    const r = run(w, 'review', 'HEAD');
+    expect(r.status, r.stdout).toBe(1);
+    expect(r.stderr).toContain("can't read .claude/skills/.clud-bug.json on dev");
+  });
+});
+
+describe('the reason', () => {
+  test('is asked for from the same start that land uses', () => {
+    const w = world({ base: { 'docs/decisions-branches/dev.md': 'x\n' } });
+    change(w);
+    const { id } = reviewed(w);
+    moveDev(w, { 'docs/decisions-branches/other.md': 'x\n' });
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'merge', '-q', '--no-edit', 'origin/dev');
+    change(w, { 'b.js': 'x\n'.repeat(20) });
+    expect(review(w, 'HEAD', '--after', id).briefs[0]).toContain('say why');
+  });
+});
+
+describe('the command to run again', () => {
+  test('keeps --merge, --subject, and --body-file', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    write(w.repo, { '.git/refs/notes/clud-bug.lock': '' });
+    const body = join(temp(), "the body's.txt");
+    writeFileSync(body, 'why');
+    const r = run(w, 'land', '1', '--merge', '--subject', 'Add b', '--body-file', body);
+    expect(r.stderr).toContain(`Run: clud-bug land 1 --merge --subject 'Add b' --body-file '${body.replace(/'/g, "'\\''")}'`);
+  });
+});
+
+describe('init and "risky"', () => {
+  const read = (w) => JSON.parse(readFileSync(join(w.repo, SETTINGS), 'utf8'));
+
+  test('keeps it from the landing branch when the file here has none', () => {
+    const w = world({ settings: null });
+    moveDev(w, { [SETTINGS]: JSON.stringify({ risky: { 'db/**': 'data' } }) });
+    write(w.repo, { [SETTINGS]: JSON.stringify({ strict: true }) });
+    const r = run(w, 'init');
+    expect(read(w).risky).toEqual({ 'db/**': 'data' });
+    expect(r.stdout).not.toContain('differs');
+  });
+
+  test('keeps both and says so when the 2 differ', () => {
+    const w = world({ settings: null });
+    moveDev(w, { [SETTINGS]: JSON.stringify({ risky: { 'db/**': 'data' } }) });
+    write(w.repo, { [SETTINGS]: JSON.stringify({ risky: { 'pay/**': 'money' } }) });
+    const r = run(w, 'init');
+    expect(read(w).risky).toEqual({ 'db/**': 'data', 'pay/**': 'money' });
+    expect(r.stdout).toContain('"risky" differs between the file here and the one on dev; kept both');
+  });
+});
