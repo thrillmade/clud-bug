@@ -16,7 +16,7 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
    - Shell commands during a review aren't judged.
    - The brief has to be there whole. The chat may add to it, and what it added is saved too.
    - A readable answer is never replaced or edited; to correct one, ask for a second look. If an answer couldn't be read, the chat can ask the same agent to finish it. A key we don't know, or 2 answer blocks that differ, can't be read.
-4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one.
+4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one. If a finding is already fixed in the commit the last look reviewed, the next look needs no new change: it only checks the earlier findings. A new commit that changes no files gets a look too.
 5. `clud-bug land <pull request or branch>` checks the record, then merges.
 
 **A missing reason.** When a change has 20 or more changed lines outside docs and touches no decision file, in a repository that keeps them (`docs/decisions-branches/`), the first brief also asks whether the change says why it was made. Docs are `docs/**` and `*.md` or `*.mdx` files.
@@ -50,7 +50,7 @@ The first reviewer looks for anything that could break, whether the docs still m
 
 ## What gets saved
 
-While work is open, each brief and each answer is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes them as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
+While work is open, each brief and each answer, refused ones included, is 1 file in the repository's git folder, under `clud-bug/`. When the work lands, `land` writes each brief with its answer as 1 git note on the commit that landed and on the commit that was reviewed, under `refs/notes/clud-bug`. A refused answer is in the note only where that reviewer has none that counts, and then the first one; the files stay where they are. The note holds the latest review, with the looks before it under `before`. Read it with `git log --notes=clud-bug`. Notes stay on your machine unless you push them.
 
 | Field | What it holds |
 |---|---|
@@ -66,6 +66,10 @@ While work is open, each brief and each answer is 1 file in the repository's git
 
 An answer that is missing, can't be read, or says a part couldn't be checked is `not reviewed`. That means a part of the change the reviewer couldn't read or check, not a test it would have run somewhere else; that belongs in how sure it is.
 
+Each refused answer is kept as a file of its own, and none is replaced. Findings are never read out of one. If its text says something blocks, the whole answer is 1 open item, named by its review number and a hash of its text, until a look answers for it or the owner lets it through. A look's brief carries the whole text, or the path to it when it is over 4,000 characters. A later readable answer doesn't close it, so a finding sent again shows twice, and 1 look answers for both.
+
+The text says something blocks when the word "block" is left in it, in any case, after every well-formed `"blocks": false` is set aside. A refused answer without it is simply replaced by a fresh review. A damaged refused file is 1 open item too, which also goes once the file it names is deleted.
+
 ## Landing
 
 `land` fetches first and judges what GitHub has now. It takes `--merge` (it squashes otherwise), `--subject`, `--body-file`, and `--owner`.
@@ -76,13 +80,13 @@ It refuses, with every reason at once and the next command for each:
 - A commit that wasn't reviewed. 1 exception: the landing branch was merged into it afterward, and git makes the same files from that merge by itself.
 - A review whose file list doesn't match the change, worked out again.
 - Fewer reviewers than the change needs by today's settings, or the same agent counted twice.
-- A blocking finding from any review of a commit in the change, until a later look in its own chain says it's fixed. A look closes only what its brief listed, so a finding that arrives later stays open. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
+- A blocking finding from any review of a commit in the change, refused answers included, until a later look in its own chain says it's fixed. A look closes only what its brief listed, so a finding that arrives later stays open. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
 - A missing reason. A second look asks again until an answer says written, or not needed and why.
 - A pull request into `dev` when another branch names itself the landing branch.
 - A change to the settings file that isn't valid or names another landing branch. A broken file on the landing branch is mended this way: the change's settings judge it, with 2 reviewers.
 - A check on GitHub that hasn't finished, or whose latest run for its event didn't pass or skip. When GitHub lists none, `land` looks again after 20 seconds.
 
-An amended or rebased commit starts over with a fresh review of the whole change.
+Amending or rebasing drops the reviews of the commits that are gone, findings included. Reviews of commits still in the change stay: amend only the fix, and the first finding is open again, with `land` naming a new look after that review. With no reviewed commit left, it takes a fresh review of the whole change.
 
 It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pull request that changes no files needs no review. Findings that don't block are printed to be filed.
 

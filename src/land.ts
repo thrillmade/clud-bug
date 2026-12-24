@@ -50,7 +50,7 @@ function beforeCleanMerge(repo: string, commit: string, base: string): string | 
   return made.ok && made.out.split('\n')[0] === gitOut(repo, ['rev-parse', `${commit}^{tree}`]) ? other : null;
 }
 
-/** What is wrong with a review and the looks before it. `chain` comes back newest first. */
+/** What is wrong with a review and the looks before it, the reason included. `chain` comes back newest first. */
 function judge(repo: string, review: Review, head: string, base: string, settings: Settings): { chain: Review[]; refusals: Refusal[] } {
   const chain = [review];
   const refusals: Refusal[] = [];
@@ -92,6 +92,19 @@ function judge(repo: string, review: Review, head: string, base: string, setting
       });
     }
   }
+  const latest = chain[0]!;
+  if (needsReason(repo, gitOut(repo, ['merge-base', base, latest.commit]), latest.commit, settings)) {
+    const said = chain.find((r) => r.reason)?.reason;
+    if (!said) {
+      refusals.push({ what: 'the change needs a reason and no reviewer was asked for one', next: `clud-bug review ${head}` });
+    } else if (said.status === 'missing') {
+      refusals.push({
+        what: "the change doesn't say why it was made",
+        first: 'Add a file in docs/decisions-branches/ and commit.',
+        next: `clud-bug review HEAD --after ${latest.review}`,
+      });
+    }
+  }
   return { chain, refusals };
 }
 
@@ -129,22 +142,8 @@ function verdict(repo: string, base: string, head: string, settings: Settings, o
   }
 
   const judged = found.map((r) => judge(repo, r, head, base, settings));
-  const { chain, refusals } = judged.sort((a, b) => a.refusals.length - b.refusals.length)[0]!;
-  const latest = chain[0]!;
-
-  if (needsReason(repo, gitOut(repo, ['merge-base', base, latest.commit]), latest.commit, settings)) {
-    const said = chain.find((r) => r.reason)?.reason;
-    if (!said) {
-      refusals.push({ what: 'the change needs a reason and no reviewer was asked for one', next: `clud-bug review ${head}` });
-    } else if (said.status === 'missing') {
-      refusals.push({
-        what: "the change doesn't say why it was made",
-        first: 'Add a file in docs/decisions-branches/ and commit.',
-        next: `clud-bug review HEAD --after ${latest.review}`,
-      });
-    }
-  }
-
+  // Between equals, the one with more looks: a look that changed no file shares its commit with the one before.
+  const { chain, refusals } = judged.sort((a, b) => a.refusals.length - b.refusals.length || b.chain.length - a.chain.length)[0]!;
   return { refusals: [...refusals, ...stillOpen], chain, open: open.map((o) => o.finding), letThrough };
 }
 

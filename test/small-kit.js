@@ -103,10 +103,10 @@ export function review(w, ...args) {
   return { briefs, numbers, id: numbers[0].slice(0, -2) };
 }
 
-/** A new agent is sent `brief` and reports an answer made from `more`. */
+/** A new agent is sent `brief` and reports an answer made from `more`, or the text `more` makes of the review number. */
 export function answer(w, brief, more = {}, agent) {
   const number = /^\[clud-bug review (\S+)\]/.exec(brief)[1];
-  const report = `\`\`\`json\n${JSON.stringify({ review: number, not_checked: [], findings: [], ...more })}\n\`\`\``;
+  const report = typeof more === 'function' ? more(number) : `\`\`\`json\n${JSON.stringify({ review: number, not_checked: [], findings: [], ...more })}\n\`\`\``;
   const path = join(temp(), 'agent.jsonl');
   writeFileSync(path, JSON.stringify({ type: 'user', message: { role: 'user', content: brief } }) + '\n');
   const event = { hook_event_name: 'SubagentStop', cwd: w.repo, agent_id: agent ?? `agent-${number}`, agent_type: 'reviewer', agent_transcript_path: path, last_assistant_message: report };
