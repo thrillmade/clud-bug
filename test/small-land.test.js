@@ -531,6 +531,28 @@ describe('a blocking finding stays open until a later look in its own chain', ()
   });
 });
 
+describe('a finding that arrives after the second look was asked for', () => {
+  test('stays open, is listed for the next look, and closes there', () => {
+    const w = world();
+    change(w);
+    const { briefs, id } = review(w, 'HEAD', '--second', 'money');
+    answer(w, briefs[0], { findings: [bug] });
+    change(w, { 'b.txt': 'fixed\n' });
+    const second = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]).id;
+    const late = { ...bug, breaks: 'loses the order' };
+    answer(w, briefs[1], { findings: [late] });
+    const refused = refuses(w, ['blocking finding still open: b.txt:1 loses the order.', `Next: clud-bug review HEAD --after ${second}`]);
+    expect(refused).not.toContain('wrong total');
+    change(w, { 'b.txt': 'fixed again\n' });
+    const [out] = runPrinted(w, refused);
+    const next = out.slice(out.indexOf('[clud-bug review ')).trim();
+    expect(next).toContain('1. b.txt:1 loses the order');
+    expect(next).not.toContain('wrong total');
+    answer(w, next, { earlier: [{ n: 1, status: 'fixed' }] });
+    lands(w);
+  });
+});
+
 describe('a second look that was not reviewed', () => {
   test.each([['never answered', null], ['had a gap', { not_checked: ['b.txt'], earlier: [{ n: 1, status: 'fixed' }] }]])('can be asked for again: it %s', (_, more) => {
     const w = world();
@@ -551,11 +573,11 @@ function runPrinted(w, stderr) {
   chmodSync(join(bin, 'clud-bug'), 0o755);
   const commands = [...new Set([...stderr.matchAll(/^ *Next: (.+)$/gm)].map((m) => m[1]))];
   expect(commands.length, stderr).toBeGreaterThan(0);
-  for (const command of commands) {
+  return commands.map((command) => {
     const r = spawnSync('/bin/sh', ['-c', command], { cwd: w.repo, encoding: 'utf8', env: { ...w.env, PATH: `${bin}:${w.env.PATH}` } });
     expect(r.status, `${command}\n${r.stderr}`).toBe(0);
-  }
-  return commands;
+    return r.stdout;
+  });
 }
 
 describe('every command land prints runs as printed', () => {

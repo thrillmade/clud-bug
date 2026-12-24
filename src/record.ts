@@ -267,7 +267,7 @@ export interface Open {
 
 /**
  * What the reviews of commits in `base`..`head` still hold open, the reviews nearest `head` first.
- * Only a later look in the same chain that was itself reviewed takes over from a review.
+ * A later look in the same chain that was itself reviewed takes over what its brief listed, no more.
  */
 export function openIn(repo: string, base: string, head: string): { reviews: Review[]; open: Open[] } {
   const commits = gitOut(repo, ['rev-list', '--topo-order', `${base}..${head}`]).split('\n');
@@ -275,10 +275,15 @@ export function openIn(repo: string, base: string, head: string): { reviews: Rev
     .filter((r) => commits.includes(r.commit))
     .sort((a, b) => commits.indexOf(a.commit) - commits.indexOf(b.commit));
   const open = reviews.flatMap((r) => {
-    if (reviews.some((next) => next.after === r.review && next.result !== 'not reviewed')) return [];
+    // Every look after this one in its chain. A look's commit comes after the one it follows, so go oldest first.
+    const chain = new Set([r.review]);
+    for (const next of [...reviews].reverse()) if (next.after && chain.has(next.after)) chain.add(next.review);
+    const later = reviews.filter((next) => next !== r && chain.has(next.review) && next.result !== 'not reviewed');
+    const shown = new Set(later.flatMap((next) => readBrief(repo, `${next.review}-1`)!.earlier.map((f) => JSON.stringify(f))));
     // One with a gap adds only its own findings: the earlier ones stay with the review it followed.
     const held = r.result === 'not reviewed' ? r.reviewers.flatMap((w) => w.answer?.findings ?? []) : r.findings;
-    return held.map((finding) => ({ finding, review: r.review }));
+    // Only the newest look takes --after, so it is the one to name.
+    return held.filter((f) => !shown.has(JSON.stringify(f))).map((finding) => ({ finding, review: later[0]?.review ?? r.review }));
   });
   return { reviews, open };
 }

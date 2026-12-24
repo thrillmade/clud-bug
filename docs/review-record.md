@@ -76,11 +76,13 @@ It refuses, with every reason at once and the next command for each:
 - A commit that wasn't reviewed. 1 exception: the landing branch was merged into it afterward, and git makes the same files from that merge by itself.
 - A review whose file list doesn't match the change, worked out again.
 - Fewer reviewers than the change needs by today's settings, or the same agent counted twice.
-- A blocking finding from any review of a commit in the change, until a later look in its own chain says it's fixed. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
+- A blocking finding from any review of a commit in the change, until a later look in its own chain says it's fixed. A look closes only what its brief listed, so a finding that arrives later stays open. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
 - A missing reason. A second look asks again until an answer says written, or not needed and why.
 - A pull request into `dev` when another branch names itself the landing branch.
 - A change to the settings file that isn't valid or names another landing branch. A broken file on the landing branch is mended this way: the change's settings judge it, with 2 reviewers.
 - A check on GitHub that hasn't finished, or whose latest run for its event didn't pass or skip. When GitHub lists none, `land` looks again after 20 seconds.
+
+An amended or rebased commit starts over with a fresh review of the whole change.
 
 It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pull request that changes no files needs no review. Findings that don't block are printed to be filed.
 
