@@ -474,6 +474,62 @@ describe('init', () => {
   });
 });
 
+describe('what an older clud-bug left behind', () => {
+  const hook = (command) => ({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+  const OLD = '#!/bin/sh\n# clud-bug-pre-push-review v1\n';
+
+  test('is named by init, each with what to do, and nothing is deleted', () => {
+    const w = world({ settings: null });
+    const left = {
+      '.git/hooks/pre-push': OLD,
+      '.git/hooks/pre-push.clud-bug-chained': '#!/bin/sh\nexit 0\n',
+      '.github/workflows/clud-bug-review.yml': 'on: pull_request\n',
+      '.github/workflows/clud-bug-audit.yml': 'on: push\n',
+      '.claude/settings.json': JSON.stringify({ hooks: { PostToolUse: [hook('# clud-bug-local-review v3\nnpx clud-bug@next review-prompt')] } }),
+    };
+    write(w.repo, left);
+    const r = run(w, 'init');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('.git/hooks/pre-push: delete it, then rename pre-push.clud-bug-chained back to pre-push');
+    expect(r.stdout).toContain('.github/workflows/clud-bug-audit.yml: delete it');
+    expect(r.stdout).toContain('.github/workflows/clud-bug-review.yml: delete it');
+    expect(r.stdout).toContain('.claude/settings.json: delete the hook that calls clud-bug');
+    for (const [path, body] of Object.entries(left)) expect(readFileSync(join(w.repo, path), 'utf8')).toBe(body);
+  });
+
+  test('is found in the hooks folder git is set to use', () => {
+    const w = world({ settings: null });
+    git(w.repo, 'config', 'core.hooksPath', '.husky');
+    write(w.repo, { '.husky/pre-push': OLD });
+    expect(run(w, 'init').stdout).toContain('.husky/pre-push: delete it\n');
+  });
+
+  test("is not made of other people's hooks and workflows, or of the hooks clud-bug uses now", () => {
+    const w = world({ settings: null });
+    write(w.repo, {
+      '.git/hooks/pre-push': '#!/bin/sh\nnpm test\n',
+      '.github/workflows/ci.yml': 'on: push\n',
+      '.claude/settings.json': JSON.stringify({ hooks: { SubagentStop: [hook('clud-bug hook agent-finished || true')], PreToolUse: [hook('echo hi')] } }),
+    });
+    const r = run(w, 'init');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain('older clud-bug');
+  });
+});
+
+describe('an old flag', () => {
+  test.each([
+    ['review --pending', ['review', '--pending']],
+    ['init --commit', ['init', '--commit']],
+    ['init --hook-trigger', ['init', '--hook-trigger', 'push']],
+    ['init --hook-trigger', ['init', '--hook-trigger=both']],
+  ])('%s gets told it is gone', (named, args) => {
+    const r = run(world({ settings: null }), ...args);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`"${named}" is gone as of 2.0`);
+  });
+});
+
 describe('a blocking finding stays open until a later look in its own chain', () => {
   const found = (w) => reviewed(w, ['HEAD'], [{ findings: [bug] }]).id;
 

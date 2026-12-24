@@ -143,10 +143,11 @@ jobs:
         # prerelease away from `latest` — a bare `npm publish` would point
         # `latest` (the `npm i clud-bug` stable channel) at the prerelease.
         # Derive the tag from the version: anything with a `-` (e.g.
-        # 0.7.0-rc.14) → `next`; a clean semver → `latest`.
+        # 2.0.1-rc.1) → `preview`; a clean semver → `latest`.
+        # Never `next`: old commit hooks run `clud-bug@next`, which has to stay on 0.7.0-rc.27.
         run: |
           VERSION="$(node -p "require('./package.json').version")"
-          if [[ "${VERSION}" == *-* ]]; then DIST_TAG=next; else DIST_TAG=latest; fi
+          if [[ "${VERSION}" == *-* ]]; then DIST_TAG=preview; else DIST_TAG=latest; fi
           echo "Publishing clud-bug@${VERSION} to dist-tag '${DIST_TAG}'"
           npm publish --provenance --access public --tag "${DIST_TAG}"
 
@@ -174,9 +175,15 @@ jobs:
         # only version is strictly required.
         env:
           VERSION: ${{ inputs.version }}
+          DIST_TAG: ${{ inputs.dist_tag }}
         run: |
           if [ -z "${VERSION}" ]; then
             echo "::error::promote-tag mode requires the 'version' input (e.g. 0.5.2)."
+            exit 1
+          fi
+          # Old commit hooks run `clud-bug@next`, which has to stay on 0.7.0-rc.27.
+          if [ "${DIST_TAG}" = "next" ]; then
+            echo "::error::'next' is never moved. Use 'preview' for a preview version."
             exit 1
           fi
 

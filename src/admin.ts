@@ -1,7 +1,7 @@
 // `clud-bug check` and `clud-bug init`.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
 
@@ -41,6 +41,37 @@ function settingsIn(text: string | null, where: string): Record<string, unknown>
   throw new Error(`${SETTINGS_PATH} ${where} is not a JSON object; fix or delete it, then run clud-bug init again`);
 }
 
+/** A project's Claude Code settings hold a hook that runs an older clud-bug. */
+function oldHook(path: string): boolean {
+  const commands: string[] = [];
+  try {
+    JSON.parse(readFileSync(path, 'utf8'), (key, value) => {
+      if (key === 'command' && typeof value === 'string') commands.push(value);
+      return value;
+    });
+  } catch {
+    return false; // No file, or one that holds no hooks Claude Code can run.
+  }
+  return commands.some((c) => c.includes('clud-bug') && !c.includes('clud-bug hook '));
+}
+
+/** What a version before 2.0 put in the repository, each with what to do about it. */
+function oldParts(repo: string): string[] {
+  const found: string[] = [];
+  const push = resolve(repo, gitOut(repo, ['rev-parse', '--git-path', 'hooks/pre-push']));
+  if (existsSync(push) && readFileSync(push, 'utf8').includes('clud-bug')) {
+    const shown = relative(repo, push).startsWith('..') ? push : relative(repo, push);
+    const theirs = existsSync(`${push}.clud-bug-chained`) ? ', then rename pre-push.clud-bug-chained back to pre-push' : '';
+    found.push(`${shown}: delete it${theirs}`);
+  }
+  const workflows = join(repo, '.github/workflows');
+  for (const file of existsSync(workflows) ? readdirSync(workflows).sort() : []) {
+    if (/^clud-bug-.*\.yml$/.test(file)) found.push(`.github/workflows/${file}: delete it`);
+  }
+  if (oldHook(join(repo, '.claude/settings.json'))) found.push('.claude/settings.json: delete the hook that calls clud-bug');
+  return found;
+}
+
 export function init(argv: string[]): void {
   const { values } = parseArgs({ args: argv, options: { lands: { type: 'string' } } });
   const repo = topLevel();
@@ -66,4 +97,6 @@ export function init(argv: string[]): void {
   if (differ) console.log(`"risky" differs between the file here and the one on ${lands}; kept both, this one's words where they name the same path.`);
   const dropped = Object.keys(old).filter((k) => !(k in settings));
   if (dropped.length) console.log(`Dropped from the old file: ${dropped.join(', ')}`);
+  const left = oldParts(repo);
+  if (left.length) console.log(`Left by an older clud-bug, and not deleted:\n${left.map((l) => `- ${l}`).join('\n')}`);
 }

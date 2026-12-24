@@ -26,8 +26,8 @@ const DOCS = 'https://github.com/thrillmade/clud-bug/blob/main/docs/review-recor
 // Commands and flags of the versions before 2.0, so that each gets an answer and not a parse error.
 const GONE = new Set(['add', 'audit', 'build-bundle', 'config', 'configure-github', 'edit-workflow', 'eval', 'list', 'post-check-run', 'post-inline-threads', 'refresh', 'remove', 'render', 'resolve-threads', 'review-done', 'review-prompt', 'select-review-event', 'update', 'update-skill-usage', 'usage', '--spec-version']);
 const GONE_FLAGS = new Map([
-  ['review', ['--pr', '--repo', '--range', '--trigger', '--json', '--dry-run', '--local-only', '--preset', '--diff-size', '--quiet', '-q']],
-  ['init', ['--accept-all', '-y', '--offline', '--no-set-protection', '--with-skdd', '--with-local-review', '--with-hooks', '--no-hooks', '--with-design', '--branch', '--preset', '--strict', '--no-strict', '--quiet', '-q']],
+  ['review', ['--pr', '--repo', '--range', '--trigger', '--json', '--dry-run', '--local-only', '--preset', '--diff-size', '--pending', '--quiet', '-q']],
+  ['init', ['--accept-all', '-y', '--offline', '--no-set-protection', '--with-skdd', '--with-local-review', '--with-hooks', '--no-hooks', '--with-design', '--branch', '--preset', '--strict', '--no-strict', '--commit', '--hook-trigger', '--quiet', '-q']],
 ]);
 const FIRST = 'anything that could break, whether the docs still match the code, and whether names, numbers, and claims in changed text are true.';
 const USUAL = ['money', 'sign-in', 'permissions', 'saved data', 'client files', 'a release', 'private material made public', 'a change to the checks'];
