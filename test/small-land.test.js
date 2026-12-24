@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
-import { answer, change, cleanUp, commit, gh, git, MAIN, moveDev, pr, review, reviewed, run, SETTINGS, temp, world, write } from './small-kit.js';
+import { answer, change, cleanUp, commit, gh, git, MAIN, moveDev, pr, review, reviewed, run, setGh, SETTINGS, temp, world, write } from './small-kit.js';
 
 // Each test starts many processes, and the machine may be busy.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
@@ -482,6 +482,97 @@ describe('check', () => {
   });
 });
 
+describe('switching on a landing branch that is not dev', () => {
+  const landsOn = 'release/next';
+  /** A repository with no settings anywhere, and pull request 1 holding what `init --lands` wrote. */
+  function switching(keepDev) {
+    const w = world({ settings: null });
+    git(w.repo, 'push', '-q', 'origin', `dev:refs/heads/${landsOn}`);
+    git(w.repo, 'checkout', '-qb', 'switch-on', `origin/${landsOn}`);
+    if (!keepDev) {
+      git(w.origin, 'branch', '-qD', 'dev');
+      git(w.repo, 'branch', '-qD', 'dev');
+      git(w.repo, 'fetch', '-q', '--prune');
+    }
+    const init = run(w, 'init', '--lands', landsOn);
+    expect(init.stdout, init.stderr).toContain(`Commit it and land it on ${landsOn}.`);
+    commit(w.repo, {}, 'Switch on clud-bug');
+    git(w.repo, 'push', '-q', 'origin', 'switch-on');
+    pr(w, { base: landsOn, head: 'switch-on' });
+    return w;
+  }
+
+  test.each([['beside an unswitched dev', true], ['with no dev at all', false]])('lands with 2 reviewers, then works as any other, %s', (_, keepDev) => {
+    const w = switching(keepDev);
+    expect(reviewed(w).briefs).toHaveLength(2);
+    expect(lands(w, 'switch-on')).toContain(`into ${landsOn}`);
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'checkout', '-qb', 'next-change', `origin/${landsOn}`);
+    commit(w.repo, { 'c.txt': 'x\n' });
+    git(w.repo, 'push', '-q', 'origin', 'next-change');
+    setGh(w, (s) => (s.prs[2] = { base: landsOn, head: 'next-change' }));
+    const next = reviewed(w);
+    expect(next.briefs).toHaveLength(1);
+    expect(next.briefs[0]).toContain(`(merge base with origin/${landsOn})`);
+    expect(lands(w, '2')).toContain(`into ${landsOn}`);
+    expect(run(w, 'check').stdout).toContain(`Every commit on ${landsOn} has a record.`);
+  });
+
+  test.each(['dev', 'join'])('is refused where %s is the landing branch already', (has) => {
+    const w = world(has === 'dev' ? {} : { settings: null });
+    if (has === 'join') {
+      git(w.repo, 'checkout', '-qb', 'join', 'dev');
+      commit(w.repo, { [SETTINGS]: JSON.stringify({ lands: 'join', since: w.since }) });
+      git(w.repo, 'push', '-q', 'origin', 'join');
+    }
+    git(w.repo, 'push', '-q', 'origin', 'dev:refs/heads/staging');
+    git(w.repo, 'checkout', '-qb', 'takeover', 'dev');
+    commit(w.repo, { [SETTINGS]: JSON.stringify({ lands: 'staging', since: w.since }) });
+    git(w.repo, 'push', '-q', 'origin', 'takeover');
+    pr(w, { base: 'staging', head: 'takeover' });
+    reviewed(w);
+    refuses(w, "it goes into staging, which can't be landed into");
+  });
+});
+
+describe('a git that is slow or stopped', () => {
+  const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  /** Puts `first` in front of every git that clud-bug runs from here on. */
+  function shim(w, first) {
+    const path = join(w.root, 'bin', 'git');
+    writeFileSync(path, `#!/bin/sh\n${first}\nexec '${real}' "$@"\n`);
+    chmodSync(path, 0o755);
+  }
+
+  test('a fetch of 25 seconds is waited for', () => {
+    const w = world();
+    shim(w, '[ "$3" = fetch ] && sleep 25');
+    const r = run(w, 'check');
+    // It got past the fetch and read the branch: the switch-on commit has no record.
+    expect(r.stderr).toBe('');
+    expect(r.stdout).toContain('On dev, with no record:');
+  });
+
+  test.each([['check'], ['init'], ['land', '1']])('%s names what stopped its fetch', (...args) => {
+    const w = world();
+    shim(w, '[ "$3" = fetch ] && kill -TERM $$');
+    const r = run(w, ...args);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/git fetch.*was stopped by SIGTERM/);
+  });
+
+  test('a command that was stopped is not read as a no', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w);
+    change(w, { 'c.txt': 'x\n' });
+    shim(w, '[ "$4" = --is-ancestor ] && kill -TERM $$');
+    const r = run(w, 'review', 'HEAD', '--after', id);
+    expect(r.stderr).toContain('was stopped by SIGTERM');
+    expect(r.stderr).not.toContain("doesn't build on");
+  });
+});
+
 describe('init', () => {
   const read = (w) => JSON.parse(readFileSync(join(w.repo, SETTINGS), 'utf8'));
 
@@ -614,6 +705,7 @@ describe('an old flag', () => {
     const r = run(world({ settings: null }), ...args);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(`"${named}" is gone as of 2.0`);
+    expect(r.stderr).toContain('/CHANGELOG.md#upgrading-from-an-older-version');
   });
 });
 

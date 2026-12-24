@@ -35,6 +35,17 @@ export function program(words: Word[]): { head: Word | undefined; args: Word[]; 
   return { head: words[i], args: words.slice(i + 1), set };
 }
 
+/** What `$(cat <<'EOF' ... )` gives, from what follows the `$(`: null when it is anything else, or could vary. */
+function heredocText(inside: string): string | null {
+  const m = /^[ \t]*cat[ \t]*<<(-?)[ \t]*(['"]?)(\w+)\2[ \t]*\n([\s\S]*?)\n\t*\3\n?\s*\)$/.exec(inside);
+  if (!m) return null;
+  const [, tabs, quoted, end, body] = m as unknown as string[];
+  const lines = body!.split('\n').map((l) => (tabs ? l.replace(/^\t+/, '') : l));
+  // A second command after the heredoc, or a body the shell would fill in.
+  if (lines.includes(end!) || (!quoted && /[$`\\]/.test(body!))) return null;
+  return lines.join('\n');
+}
+
 const isShell = (words: Word[]) => /(^|\/)(ba|z|da)?sh$/.test(program(words).head?.text ?? '');
 
 /** Every simple command in `source`, those inside $( ) included, with '(' and ')' around each subshell. */
@@ -75,6 +86,8 @@ export function commands(source: string): (Word[] | '(' | ')')[] {
         i += c === '`' ? 1 : 2;
         const from = i;
         subshell(c === '`' ? '`' : ')');
+        const text = c === '`' ? null : heredocText(source.slice(from, i));
+        if (text !== null) return add(text);
         // The one substitution whose answer can be worked out.
         add(/^\s*git\s+rev-parse\s+--show-toplevel\s*[)`]$/.test(source.slice(from, i)) ? '$(toplevel)' : '$()', true);
         return;

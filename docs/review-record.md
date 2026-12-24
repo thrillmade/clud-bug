@@ -23,7 +23,7 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
 
 ## Settings
 
-`.claude/skills/.clud-bug.json`, always read from the branch the work lands on, never from the change itself.
+`.claude/skills/.clud-bug.json`, always read from the branch the work lands on, never from the change itself, with 1 exception: switching on a repository's first landing branch when that isn't `dev`. Nothing on the branch names it yet, so a change whose own settings file names it may land on it. It counts as not switched on, so it takes 2 reviewers. Once any branch is a landing branch, a change can't name another one this way.
 
 | Key | What it holds |
 |---|---|
@@ -33,7 +33,7 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
 
 A branch counts as a landing branch only if its own settings name it. With no settings file, the landing branch is `dev`.
 
-`review` takes the branch whose settings name it and that doesn't already hold the commit, else `dev`, and stops if 2 do. It also stops, naming the branch, if a settings file can't be read and no other branch names itself.
+`review` takes the branch whose settings name it and that doesn't already hold the commit, else the branch a first switch-on names, else `dev`, and stops if 2 do. It also stops, naming the branch, if a settings file can't be read and no other branch names itself.
 
 ## How many reviewers
 
@@ -74,6 +74,8 @@ The text says something blocks when the word "block" is left in it, in any case,
 
 `land` fetches first and judges what GitHub has now. It takes `--merge` (it squashes otherwise), `--subject`, `--body-file`, and `--owner`.
 
+For `land`, `check`, and `init`, a fetch gets 5 minutes and every other git command 20 seconds. A git command that is stopped ends the run with what stopped it, and is never read as a no.
+
 It refuses, with every reason at once and the next command for each:
 
 - A pull request into any branch that isn't the landing branch. `main` and `master` always.
@@ -102,7 +104,11 @@ It prints what the hook couldn't save about the reviews it lands. If the note ca
 Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn't put them there itself.
 
 - **When an agent finishes** (`SubagentStop`, `clud-bug hook agent-finished`): saves the answer if its brief had a review number. Otherwise it does nothing.
-- **Before a merge or a push** (`PreToolUse` on `Bash` and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. A folder it can't tell matters only when the command starts in a switched-on repository. For another repository it asks GitHub, looking at `dev` and at the branch the default branch names.
+- **Before a merge or a push** (`PreToolUse` on `Bash` and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. A folder it can't tell matters only when the command starts in a switched-on repository.
+  - It reads a variable that the same command set to plain text, `$(cat <<'EOF' ...)` included.
+  - Where the command says push or merge, a program that is all 1 variable it can't read, such as `$CMD` or `eval "$CMD"`, is refused.
+  - A GraphQL query it can't read in full passes only if what it can read shows a query, or a mutation with its field written out.
+  - For a merge in another repository it asks GitHub, looking at `dev` and at the branch the default branch names. A push to another repository's address isn't judged: it passes without asking.
 
 This needs clud-bug 2.0.0 or later. Paste this into the settings, merged with any hooks already there. `clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.
 

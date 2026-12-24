@@ -13,10 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12 (8 decisions)
+## 2026-12 (9 decisions)
 
-- **2026-12-24** — Update Next.js to 16.4.6 in the site *(fix/next-security)* — [decisions-branches/fix__next-security.md](decisions-branches/fix__next-security.md)
-- *... 6 more decisions ...*
+- **2026-12-24** — Fixes from the review of the whole 2.0.0 release *(fix/release-review)* — [decisions-branches/fix__release-review.md](decisions-branches/fix__release-review.md)
+- *... 7 more decisions ...*
 - **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
 ## 2026-09 (18 decisions)

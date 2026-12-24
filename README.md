@@ -35,7 +35,9 @@ You add both to `~/.claude/settings.json` yourself. [Copy them from here](docs/r
 
 ## A first run
 
-You need Node 22.12 or later, git, the [GitHub CLI](https://cli.github.com) signed in, Claude Code with an agent named `reviewer`, and a repository on GitHub with a `dev` branch.
+You need Node 22.12 or later, git, the [GitHub CLI](https://cli.github.com) signed in, Claude Code with an agent named `reviewer`, and a repository on GitHub with a `dev` branch, or another branch that finished work lands on (step 3).
+
+The `reviewer` agent is a file that tells Claude Code how to review, and clud-bug doesn't ship one. You can copy [reviewer.md](https://github.com/thrillmade/thrill-skills/blob/main/.claude/agents/reviewer.md) from thrillmade/thrill-skills into `~/.claude/agents/`, where every project finds it.
 
 1. Install it, so `clud-bug` is on your `PATH`:
 
@@ -54,6 +56,8 @@ You need Node 22.12 or later, git, the [GitHub CLI](https://cli.github.com) sign
    git push -u origin switch-on-clud-bug
    gh pr create --base dev --fill
    ```
+
+   If your finished work lands on another branch, run `clud-bug init --lands <branch>` and use that name in place of `dev`.
 
 4. Get it reviewed. The command prints 2 briefs, 1 for Beetle and 1 for Wasp, because the repository isn't switched on yet:
 

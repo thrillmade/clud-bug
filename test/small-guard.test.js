@@ -239,6 +239,46 @@ describe('a variable set to plain text earlier in the same command', () => {
   });
 });
 
+describe('a merge or a push held in a variable', () => {
+  const merging = 'mutation { mergePullRequest(input: {}) { clientMutationId } }';
+  const reading = 'query { viewer { login } }';
+  const held = (text) => `$(cat <<'EOF'\n${text}\nEOF\n)`;
+
+  test.each([
+    [`Q='${merging}'; gh api graphql -f query="$Q"`, 'use `clud-bug land'],
+    [`Q=${held(merging)}; gh api graphql -f query="$Q"`, 'use `clud-bug land'],
+    [`gh api graphql -f query="${held(merging)}"`, 'use `clud-bug land'],
+    ['gh api graphql -f query="$NEVER"', 'use `clud-bug land'],
+    ['Q=$(cat q.graphql); gh api graphql -f query="$Q"', 'use `clud-bug land'],
+    ['CMD="git push origin dev"; eval "$CMD"', 'moves dev'],
+    ['CMD="git push origin dev"; $CMD', 'moves dev'],
+    ['CMD="git push origin dev"; bash -c "$CMD"', 'moves dev'],
+    ['CMD="gh pr merge 7"; $CMD', 'land 7'],
+    [`eval "${held('git push origin dev')}"`, 'moves dev'],
+    ['CMD=$(echo git push origin dev); eval "$CMD"', "can't tell what runs"],
+    ['CMD=$(echo git push origin dev); $CMD', "can't tell what runs"],
+    ['"$GIT" push origin dev', "can't tell what runs"],
+    ['bash -c "$NEVER" && git push origin feat', "can't tell what runs"],
+  ])('is refused: %j', (command, why) => {
+    refuses(on, command, why);
+    passes(off, command);
+  });
+
+  test.each([
+    `Q='${reading}'; gh api graphql -f query="$Q"`,
+    `Q=${held(reading)}; gh api graphql -f query="$Q"`,
+    'gh api graphql -f query="query { repository(name: \\"$NAME\\") { id } }"',
+    'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \\"$ID\\"}) { thread { id } } }"',
+    'CMD="ls -la"; $CMD && git push origin feat',
+    'CMD="git push origin feat"; eval "$CMD"',
+    `$LINTER src && gh api graphql -f query="${reading}"`,
+    'eval "$(ssh-agent -s)" && git push origin feat',
+    '"$PWD/scripts/check.sh" && git push origin feat',
+  ])('passes: %j', (command) => {
+    passes(on, command);
+  });
+});
+
 const inOff = (command) => fill(command, on).replaceAll('$OFF', off.repo);
 
 describe('the folder the line is in', () => {

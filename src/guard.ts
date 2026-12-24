@@ -82,16 +82,22 @@ interface Line {
   branch: Map<string, string | null>;
   /** The variables set earlier in the same line. Null is one whose value can't be known. */
   vars: Map<string, string | null>;
+  /** Whether the line says push or merge anywhere. */
+  acts: boolean;
 }
 
 const startingVars = () => new Map<string, string | null>([['HOME', homedir()]]);
 
-/** `word` with the variables the line set to plain text filled in. */
-function fill(word: Word, line: Line): Word {
+/**
+ * `word` with the variables the line set to plain text filled in. A value with a space would not reach a
+ * program as 1 word, so it is left, unless `whole`: the text is wanted as a script or a query.
+ */
+function fill(word: Word, line: Line, whole = false): Word {
   if (!word.dynamic || !word.text.includes('$')) return word;
   let dynamic = false;
   const text = word.text.replace(/\$(?:\{(\w+)\}|(\w+)|(\(toplevel\)))|\$/g, (all, braced, bare, top) => {
-    const value = top ? line.dir && existsSync(line.dir) && ask(line.dir, 'rev-parse', '--show-toplevel') : line.vars.get(braced ?? bare);
+    const set = top ? null : line.vars.get(braced ?? bare);
+    const value = top ? line.dir && existsSync(line.dir) && ask(line.dir, 'rev-parse', '--show-toplevel') : set && (whole || /^\S+$/.test(set)) ? set : null;
     dynamic ||= !value;
     return value || all;
   });
@@ -108,8 +114,7 @@ function track(vars: Line['vars'], head: Word | undefined, args: Word[], set: Wo
   const assigned = !head ? set : /^(export|declare|typeset|local|readonly)$/.test(name) ? args : [];
   for (const word of assigned) {
     const [, to, value] = /^(\w+)=([\s\S]*)$/.exec(word.text) ?? [];
-    // An empty value, or one with a space, would not reach the command as written.
-    if (to) assign(vars, to, !word.dynamic && /^\S+$/.test(value!) ? value! : null);
+    if (to) assign(vars, to, word.dynamic ? null : value!);
   }
   const changed = /^(\w+)(\+=|\[)/.exec(name)?.[1];
   if (changed) vars.set(changed, null);
@@ -250,6 +255,12 @@ function git(line: Line, args: Word[], gitDir: Word | undefined): void {
   else if (sub === 'worktree' && rest[0]?.text === 'add') worktree(line, dir, rest.slice(1));
 }
 
+/**
+ * A GraphQL query that isn't all known, yet shows what it does: a read, or a mutation whose field is
+ * written out.
+ */
+const showsItself = (query: string) => /^\s*(query\b|\{|mutation\b[^{]*\{\s*(\w+\s*:\s*)?[A-Za-z_]\w*\s*[({])/.test(query);
+
 function gh(line: Line, args: Word[], repoFromEnv: Word | null): void {
   let other = repoFromEnv;
   const rest: Word[] = [];
@@ -271,9 +282,14 @@ function gh(line: Line, args: Word[], repoFromEnv: Word | null): void {
     const endpoint = rest.map((w) => w.text.split('?')[0]!).find((w) => /(^|\/)(pulls\/[^/]+\/merge|merges)$|^graphql$/.test(w));
     if (!endpoint) return;
     if (endpoint === 'graphql') {
-      // A query that comes from a file can't be read here, so it may be a merge.
-      const unread = words.some((w) => /^(--field=|-F)?query=@|^--input/.test(w));
-      if (unread || words.some((w) => /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/.test(w))) merge(line, other);
+      const sent = rest.map((w) => fill(w, line, true));
+      // A query from a file, or from a variable set elsewhere, can't be read here, so it may be a merge.
+      const unread = sent.some((w) => {
+        if (/^(--field=|-F)?query=@|^--input/.test(w.text)) return true;
+        const query = /^(?:--field=|--raw-field=|-[fF])?query=([\s\S]*)$/.exec(w.text)?.[1];
+        return w.dynamic && query !== undefined && !showsItself(query);
+      });
+      if (unread || sent.some((w) => /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/.test(w.text))) merge(line, other);
       return;
     }
     const method = /(?:^| )(?:-X ?|--method[ =])(\w+)/.exec(words.join(' '))?.[1]?.toUpperCase();
@@ -298,7 +314,17 @@ function run(line: Line, source: string): void {
       Object.assign(line, outside.pop());
       continue;
     }
-    const { head, args, set } = program(words.map((w) => fill(w, line)));
+    const filled = words.map((w) => fill(w, line));
+    let { head, args, set } = program(filled);
+    // A program that is all 1 variable: what the line put in it, split into words as the shell would.
+    const variable = head?.dynamic ? /^\$(?:\{(\w+)\}|(\w+))$/.exec(head.text) : null;
+    if (head && variable) {
+      const value = line.vars.get(variable[1] ?? variable[2]!);
+      if (value) {
+        const at = filled.indexOf(head);
+        ({ head, args, set } = program([...filled.slice(0, at), ...value.trim().split(/\s+/).map(literal), ...filled.slice(at + 1)]));
+      } else if (line.acts && landingIn(there(line, line.dir ?? line.start)).length) throw spellOut('what runs');
+    }
     track(line.vars, head, args, set);
     if (!head) continue;
     const name = basename(head.text);
@@ -324,8 +350,8 @@ function run(line: Line, source: string): void {
     } else if (/^(ba|z|da)?sh$/.test(name)) {
       const c = args.findIndex((a) => /^-[a-z]*c$/.test(a.text));
       // Another shell doesn't have this one's variables, and its `cd` ends with it.
-      if (c >= 0 && args[c + 1]) run({ ...line, stack: [...line.stack], env: new Map(line.env), vars: startingVars() }, args[c + 1]!.text);
-    } else if (name === 'eval') run(line, args.map((a) => a.text).join(' '));
+      if (c >= 0 && args[c + 1]) run({ ...line, stack: [...line.stack], env: new Map(line.env), vars: startingVars() }, fill(args[c + 1]!, line, true).text);
+    } else if (name === 'eval') run(line, args.map((a) => fill(a, line, true).text).join(' '));
     else if (name === 'git') git(line, args, env('GIT_DIR'));
     else if (name === 'gh') gh(line, args, env('GH_REPO') ?? (process.env['GH_REPO'] ? literal(process.env['GH_REPO']) : null));
   }
@@ -334,7 +360,8 @@ function run(line: Line, source: string): void {
 function decide(input: string): void {
   const event = JSON.parse(input);
   const dir = String(event.cwd);
-  const line: Line = { start: dir, dir, previous: null, stack: [], env: new Map(), left: new Map(), branch: new Map(), vars: startingVars() };
+  const acts = /\b(push|merge)\b|mergePullRequest|mergeBranch|AutoMerge/i.test(String(event.tool_input?.command));
+  const line: Line = { start: dir, dir, previous: null, stack: [], env: new Map(), left: new Map(), branch: new Map(), vars: startingVars(), acts };
   if (/merge_pull_request/.test(String(event.tool_name))) {
     const { owner, repo, pullNumber, pull_number } = event.tool_input ?? {};
     const number = pullNumber ?? pull_number;
