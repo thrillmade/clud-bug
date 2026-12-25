@@ -1,51 +1,37 @@
 import type { Metadata } from 'next';
-import { Fraunces, EB_Garamond, JetBrains_Mono } from 'next/font/google';
+import { Fraunces, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const fraunces = Fraunces({
-  subsets: ['latin'],
-  variable: '--font-display',
-  axes: ['opsz', 'SOFT', 'WONK'],
-  display: 'swap',
-});
+// Fetched when the site is built, and served from here.
+const serif = Fraunces({ subsets: ['latin'], variable: '--font-serif', axes: ['opsz'], display: 'swap' });
+const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' });
 
-const ebGaramond = EB_Garamond({
-  subsets: ['latin'],
-  variable: '--font-body',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  display: 'swap',
-});
+const title = 'clud-bug: reviewed by an agent that didn’t build it';
+const description =
+  'clud-bug makes sure that work landing on a shared branch was reviewed by an agent that didn’t build it. It runs on your machine, inside Claude Code.';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://cludbug.dev'),
-  title: 'Clud Bug — AI PR review with project-aware skills',
-  description:
-    'Install the Clud Bug GitHub App. PR reviews graded against your team’s own skills — your conventions, your API contracts, your compliance rules. Reviews land within two minutes. Self-hosted workflow also available.',
-  openGraph: {
-    title: 'Clud Bug — AI PR review with project-aware skills',
-    description:
-      'Install the GitHub App. Reviews land on every PR within two minutes, cited against the skills your team writes. Multi-pass review on the Team tier. Self-hosted workflow optional.',
-    url: 'https://cludbug.dev',
-    siteName: 'Clud Bug',
-    type: 'website',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Clud Bug — AI PR review with project-aware skills',
-    description:
-      'Install the GitHub App. Reviews land on every PR within two minutes, cited against the skills your team writes. Self-hosted workflow optional.',
-  },
+  title,
+  description,
+  openGraph: { title, description, url: '/', siteName: 'clud-bug', type: 'website' },
+  twitter: { card: 'summary_large_image', title, description },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${fraunces.variable} ${ebGaramond.variable} ${jetbrainsMono.variable}`}>
-      <body>{children}</body>
+    <html lang="en" className={`${serif.variable} ${mono.variable}`}>
+      <body>
+        <header className="folio">
+          <a href="/">A field guide to code specimens</a>
+          <a href="https://github.com/thrillmade/clud-bug">GitHub</a>
+        </header>
+        {children}
+        <footer className="folio">
+          <span>MIT license</span>
+          <a href="/privacy">Privacy</a>
+        </footer>
+      </body>
     </html>
   );
 }
