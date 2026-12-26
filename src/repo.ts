@@ -43,8 +43,24 @@ export function gitOut(repo: string, args: string[]): string {
   return r.out.replace(/\n$/, '');
 }
 
-/** The one folder every worktree of a repository shares. */
-export const commonDir = (repo: string) => resolve(repo, gitOut(repo, ['rev-parse', '--git-common-dir']));
+/**
+ * Brings `what` from origin, and with nothing named, its branches. Whatever a person's settings add or prune,
+ * it touches no ref but origin's copies of branches. A copy of a branch deleted there goes: it could still name
+ * itself the landing branch.
+ */
+export function fetch(repo: string, what = '+refs/heads/*:refs/remotes/origin/*'): void {
+  const only = ['--prune', '--no-prune-tags', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap='];
+  const r = git(repo, ['fetch', '--quiet', ...only, 'origin', what]);
+  if (!r.ok) throw new Error(`git fetch: ${r.err}`);
+}
+
+const commonDirs = new Map<string, string>();
+/** The one folder every worktree of a repository shares. Asked once for each run: every saved file needs it. */
+export function commonDir(repo: string): string {
+  const dir = commonDirs.get(repo) ?? resolve(repo, gitOut(repo, ['rev-parse', '--git-common-dir']));
+  commonDirs.set(repo, dir);
+  return dir;
+}
 
 /** Each branch by name: origin's copy if there is one, else the local one. */
 function branches(repo: string): Map<string, string> {
@@ -264,13 +280,30 @@ export function filesIn(repo: string, start: string, commit: string): string[] {
   return gitOut(repo, diffArgs('--name-only', '-z', start, commit)).split('\0').filter(Boolean);
 }
 
+/**
+ * What a review of `commit` covers: the files since `before`, the commit the last look reviewed, or else since
+ * the change left the landing branch, `base`. `landed` holds what those can miss: each file the landing branch
+ * changed in the meantime and the change still differs on, as when a conflict was settled with our own side.
+ * It is compared with `bases`, the landing branch as the change has it; what landed after that, git merges.
+ */
+export function coverage(repo: string, base: string, before: string | null, commit: string) {
+  const bases = gitOut(repo, ['merge-base', '--all', base, commit]).split('\n');
+  const start = before ?? bases[0]!;
+  const from = gitOut(repo, ['merge-base', ...(before ? [base, before] : ['--octopus', ...bases])]);
+  const landed = bases.filter((b) => b !== from).flatMap((b) => {
+    const differs = new Set(filesIn(repo, b, commit));
+    return filesIn(repo, from, b).filter((f) => differs.has(f));
+  });
+  return { start, files: filesIn(repo, start, commit), landed: [...new Set(landed)].sort(), bases };
+}
+
 /** The named risks that call for a second reviewer. Empty when nothing names one. */
 export function namedRisks(files: string[], settings: Settings): string[] {
   const risks = Object.entries(settings.risky)
-    // A folder's name covers everything under it.
+    // A folder's name covers everything under it, and git's paths never start with `/` or `./`.
     .filter(([pattern]) => {
-      const name = pattern.replace(/\/+$/, '');
-      return files.some((f) => globMatch(name, f) || globMatch(`${name}/**`, f));
+      const name = pattern.replace(/^(\.?\/)+/, '').replace(/\/+$/, '');
+      return files.some((f) => globMatch(name, f) || globMatch(name ? `${name}/**` : '**', f));
     })
     .map(([, risk]) => risk);
   const checks = ['.github/**', '.claude/**', 'scripts/check.sh', SETTINGS_PATH];

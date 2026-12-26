@@ -87,7 +87,7 @@ describe('a reviewed change', () => {
     const w = world();
     change(w);
     const { briefs, numbers } = reviewed(w);
-    answer(w, briefs[0], { findings: [bug] }, 'another-agent');
+    answer(w, briefs[0], { findings: [nit] }, 'another-agent');
     write(w.repo, { '.git/clud-bug/problems.log': `${readFileSync(join(w.repo, '.git/clud-bug/problems.log'), 'utf8')}an unrelated line about cb-000000-1\n` });
     const r = run(w, 'land', '1');
     expect(r.status, r.stderr).toBe(0);
@@ -194,7 +194,7 @@ describe('land refuses', () => {
     const [first, second] = r.stdout.trim().split(/^===== brief .*$/m).map((s) => s.trim()).filter(Boolean);
     const number = /^\[clud-bug review (\S+)\]/.exec(second)[1];
     answer(w, first);
-    const said = refuses(w, `Wasp, reviewer ${number}, has no answer that counts (no answer yet).`);
+    const said = refuses(w, `Wasp, reviewer ${number}, has no answer that counts (no answer yet; if it did answer, `);
     expect(said).not.toContain('Beetle');
   });
 
@@ -202,7 +202,7 @@ describe('land refuses', () => {
     const w = world();
     change(w);
     const { numbers } = review(w, 'HEAD');
-    refuses(w, [`Beetle, reviewer ${numbers[0]}, has no answer that counts (no answer yet).`, 'send each brief to a new agent']);
+    refuses(w, [`Beetle, reviewer ${numbers[0]}, has no answer that counts (no answer yet; if it did answer, `, 'send each brief to a new agent']);
   });
 
   /** A review whose only saved answer is a refused file that names no reviewer. */
@@ -644,7 +644,7 @@ describe('init', () => {
   test('refuses main, a branch origin does not have, and a file it cannot read', () => {
     const w = world({ settings: null });
     expect(run(w, 'init', '--lands', 'main').stderr).toContain('main and master are refused');
-    expect(run(w, 'init', '--lands', 'join').stderr).toContain('origin has no join branch. Run: git push -u origin join');
+    expect(run(w, 'init', '--lands', 'join').stderr).toContain('origin has no join branch. Run: git push origin HEAD:refs/heads/join, or name');
     write(w.repo, { [SETTINGS]: '{ nope' });
     expect(run(w, 'init').stderr).toContain('is not a JSON object');
     expect(readdirSync(join(w.repo, '.claude/skills'))).toEqual(['.clud-bug.json']);
@@ -1318,5 +1318,371 @@ describe('init and "risky"', () => {
     const r = run(w, 'init');
     expect(read(w).risky).toEqual({ 'db/**': 'data', 'pay/**': 'money' });
     expect(r.stdout).toContain('"risky" differs between the file here and the one on dev; kept both');
+  });
+});
+
+describe('a merge of the landing branch that drops what landed there', () => {
+  const beside = (brief) => /These files also changed on dev[^\n]*\n([\s\S]*?)\nDiff against dev: (.*)/.exec(brief);
+  /** A reviewed change to price.txt, and then a landed change to the same line, a new file, and `more`. */
+  function moved(more = {}, settings = {}) {
+    const w = world({ base: { 'price.txt': 'price 10\n' }, settings });
+    change(w, { 'price.txt': 'price 10 USD\n', 'feature.txt': 'f\n' });
+    const { id } = reviewed(w);
+    moveDev(w, { 'price.txt': 'price 99\n', 'security.txt': 'login check\n', ...more });
+    git(w.repo, 'fetch', '-q');
+    return { w, id };
+  }
+  /** Merges dev with our side of everything, bar the files in `theirs`. */
+  function keepOurs(w, ...theirs) {
+    git(w.repo, 'merge', '-q', '-s', 'ours', '-m', 'Merge dev', 'origin/dev');
+    if (theirs.length) git(w.repo, 'checkout', 'origin/dev', '--', ...theirs);
+    git(w.repo, 'commit', '-qa', '--amend', '--no-edit');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    return git(w.repo, 'rev-parse', 'HEAD');
+  }
+  /** Runs the look `land` names, and returns its brief. */
+  function look(w, ...expected) {
+    const [out] = runPrinted(w, refuses(w, 'has no review', ...expected));
+    return out.slice(out.indexOf('[clud-bug review ')).trim();
+  }
+
+  test("shows each such file, against dev, in the look land asks for", () => {
+    const { w } = moved();
+    keepOurs(w);
+    const brief = look(w);
+    const [, files, command] = beside(brief);
+    expect(files.split('\n')).toEqual(['- price.txt', '- security.txt']);
+    expect(brief).not.toContain('No file changed');
+    const shown = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' }).stdout;
+    expect(shown).toContain('-price 99\n+price 10 USD');
+    expect(shown).toContain('-login check');
+    expect(shown).not.toContain('feature.txt');
+    // A reviewer that says so holds the landing, so what landed is still there.
+    answer(w, brief, { findings: [{ ...bug, breaks: 'puts the old price back' }] });
+    refuses(w, 'puts the old price back');
+    expect(git(w.origin, 'show', 'dev:price.txt')).toBe('price 99');
+  });
+
+  test('lists only the file still different, also when it changed since the last look', () => {
+    const { w } = moved();
+    keepOurs(w, 'security.txt');
+    expect(beside(look(w))[1]).toBe('- price.txt');
+    change(w, { 'price.txt': 'price 11\n' });
+    const brief = look(w);
+    expect(brief).toContain('Files:\n- price.txt\n- security.txt\n');
+    expect(beside(brief)[1]).toBe('- price.txt');
+  });
+
+  test('lists it in a later look too, when the drop came after a merge git made by itself', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    moveDev(w, { 'security.txt': 'login check\n' });
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'merge', '-q', '--no-edit', 'origin/dev');
+    git(w.repo, 'rm', '-q', 'security.txt');
+    change(w, {});
+    const brief = look(w);
+    // Gone before and gone now: no file changed since the last look.
+    expect(brief).toContain('Files:\n\n');
+    expect(beside(brief)[1]).toBe('- security.txt');
+  });
+
+  test('takes a second reviewer for a named risk on such a file', () => {
+    const { w } = moved({ 'db/1.sql': 'x\n' }, { risky: { 'db/**': 'saved data' } });
+    keepOurs(w, 'price.txt', 'security.txt');
+    const [out] = runPrinted(w, refuses(w, 'has no review'));
+    expect(out).toContain('brief 2 of 2, for Wasp');
+    expect(out).toContain('only this risk: saved data.');
+  });
+
+  test('refuses a look whose brief did not list them', () => {
+    const { w, id } = moved();
+    keepOurs(w);
+    const { briefs, numbers } = review(w, 'HEAD', '--after', id);
+    answer(w, briefs[0]);
+    const path = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.brief.json`);
+    const { landed, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
+    expect(landed).toEqual(['price.txt', 'security.txt']);
+    writeFileSync(path, JSON.stringify(rest));
+    refuses(w, "covered don't match the change now");
+  });
+
+  test('stays reviewed when dev moves on, and is in the note', () => {
+    const { w } = moved();
+    const head = keepOurs(w);
+    answer(w, look(w));
+    moveDev(w, { 'z.txt': 'z\n' });
+    lands(w);
+    expect(note(w, head).landed).toEqual(['price.txt', 'security.txt']);
+  });
+
+  test('is shown in a first review too, where the change and dev merged each other', () => {
+    const w = world();
+    const first = change(w);
+    git(w.repo, 'push', '-q', 'origin', `${first}:refs/heads/side`);
+    moveDev(w, { 'security.txt': 'login check\n' });
+    // dev takes the first commit in a merge of its own, while feat merges dev and drops the file.
+    const old = git(w.origin, 'rev-parse', 'dev');
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'checkout', '-q', '--detach', 'origin/dev');
+    git(w.repo, 'merge', '-q', '--no-ff', '-m', 'Land side', first);
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:dev');
+    git(w.repo, 'checkout', '-q', 'feat');
+    git(w.repo, 'merge', '-q', '-s', 'ours', '-m', 'Merge dev', old);
+    change(w, { 'c.txt': 'x\n' });
+    expect(review(w, 'HEAD').briefs[0]).toMatch(/- security\.txt/);
+  });
+});
+
+describe('the fetch', () => {
+  /** A clone whose settings also fetch, and prune, tags, notes, and its own branches. */
+  function greedy(settings) {
+    const w = world({ settings });
+    commit(w.repo, { 'mine.txt': 'only copy\n' }, 'my work');
+    git(w.repo, 'branch', 'unpushed');
+    git(w.repo, 'tag', 'backup');
+    git(w.repo, 'notes', 'add', '-m', 'my own note');
+    git(w.repo, 'push', '-q', 'origin', 'origin/dev:refs/heads/gone');
+    git(w.repo, 'fetch', '-q');
+    git(w.origin, 'branch', '-qD', 'gone');
+    git(w.origin, 'tag', 'theirs', 'dev');
+    git(w.repo, 'checkout', '-q', '--detach');
+    for (const kind of ['tags', 'notes', 'heads']) git(w.repo, 'config', '--add', 'remote.origin.fetch', `+refs/${kind}/*:refs/${kind}/*`);
+    for (const key of ['fetch.pruneTags', 'fetch.prune', 'remote.origin.pruneTags']) git(w.repo, 'config', key, 'true');
+    git(w.repo, 'config', 'remote.origin.tagOpt', '--tags');
+    git(w.repo, 'push', '-q', 'origin', 'unpushed:feat');
+    moveDev(w, { 'x.txt': 'x\n' });
+    return w;
+  }
+  const refs = (w) => git(w.repo, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n');
+
+  test.each([['check', {}], ['land 1', {}], ['init', null]])("%s changes only origin's copies of branches", (command, settings) => {
+    const w = greedy(settings);
+    const before = refs(w);
+    const r = run(w, ...command.split(' '));
+    expect(r.stderr).not.toContain('git fetch');
+    const after = refs(w);
+    const ours = (list) => list.filter((r) => !r.startsWith('refs/remotes/origin/'));
+    expect(ours(after)).toEqual(ours(before));
+    expect(after.join('\n')).toContain(`refs/remotes/origin/dev ${devTip(w)}`);
+    expect(after.join('\n')).not.toContain('origin/gone');
+  });
+
+  test('drops the copy of a branch deleted on GitHub, which named itself the landing branch', () => {
+    const w = world();
+    git(w.repo, 'checkout', '-qb', 'join', 'origin/dev');
+    commit(w.repo, { [SETTINGS]: JSON.stringify({ lands: 'join', since: w.since }) });
+    git(w.repo, 'push', '-q', 'origin', 'join');
+    git(w.repo, 'checkout', '-q', 'feat');
+    git(w.repo, 'branch', '-qD', 'join');
+    git(w.origin, 'branch', '-qD', 'join');
+    expect(run(w, 'check').stdout).not.toContain('On join');
+    change(w);
+    reviewed(w);
+    lands(w);
+  });
+
+  test('land leaves them alone when it merges, a pull request from a fork included', () => {
+    const w = greedy({});
+    git(w.repo, 'checkout', '-qB', 'feat', 'origin/dev');
+    const head = commit(w.repo, { 'b.txt': 'two\n' });
+    git(w.repo, 'push', '-q', 'origin', `${head}:refs/pull/1/head`);
+    git(w.origin, 'branch', '-qD', 'feat');
+    pr(w, { oid: head });
+    const other = { ...w, repo: join(w.root, 'other') };
+    git(w.root, 'clone', '-q', w.origin, other.repo);
+    git(other.repo, 'config', '--add', 'remote.origin.fetch', '+refs/tags/*:refs/tags/*');
+    git(other.repo, 'tag', 'backup');
+    expect(run(other, 'land', '1').stderr).toContain(`commit ${head.slice(0, 10)} has no review`);
+    git(other.repo, 'checkout', '-q', '--detach', head);
+    reviewed(other);
+    lands(other);
+    expect(note(other, devTip(w)).commit).toBe(head);
+    expect(git(other.repo, 'tag')).toBe('backup\ntheirs');
+  });
+});
+
+describe('a clone with only 1 branch', () => {
+  /** What `git clone --single-branch` of the default branch makes, sitting on the work. */
+  function single(settings) {
+    const w = world({ settings });
+    const one = { ...w, repo: join(w.root, 'one') };
+    git(w.root, 'clone', '-q', '--single-branch', w.origin, one.repo);
+    return one;
+  }
+
+  test('check and init know dev', () => {
+    expect(run(single({}), 'check').stdout).toContain('On dev, with no record:');
+    const off = single(null);
+    const r = run(off, 'init');
+    expect(r.stdout, r.stderr).toContain('land it on dev.');
+  });
+
+  test('land lands into dev', () => {
+    const w = single({});
+    const other = { ...w, repo: join(w.root, 'clone') };
+    const head = change(other);
+    refuses(w, `commit ${head.slice(0, 10)} has no review`);
+    git(w.repo, 'checkout', '-q', '--detach', head);
+    reviewed(w);
+    lands(w);
+    expect(note(w, head).commit).toBe(head);
+  });
+});
+
+describe('a reviewed commit that was never pushed', () => {
+  const says = (commit, id) => [`commit ${commit.slice(0, 10)}, which builds on this one, was reviewed as ${id} but isn't on GitHub.`, `Next: git push origin '${commit}:refs/heads/feat'`];
+
+  test('is what land says to push, and then it lands', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    const fix = commit(w.repo, { 'b.txt': 'fixed\n' });
+    const look = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    const refused = refuses(w, says(fix, look.id));
+    // Not the look that was already taken.
+    expect(refused).not.toContain('Next: clud-bug review');
+    runPrinted(w, refused);
+    lands(w);
+    expect(git(w.origin, 'show', 'dev:b.txt')).toBe('fixed');
+  });
+
+  test('is named when nothing on GitHub was reviewed, and beside a check that failed', () => {
+    const w = world();
+    change(w);
+    commit(w.repo, { 'c.txt': 'x\n' });
+    const top = commit(w.repo, { 'd.txt': 'x\n' });
+    const { id } = reviewed(w);
+    expect(refuses(w, [...says(top, id), "If it doesn't belong, run clud-bug review "])).not.toContain('Next: clud-bug review');
+    pr(w, { checks: [{ context: 'lint', state: 'ERROR' }] });
+    refuses(w, [...says(top, id), 'GitHub check "lint" failed']);
+    // Also when the commit on GitHub was reviewed, and only the check stands in the way.
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    const mend = commit(w.repo, { 'e.txt': 'x\n' });
+    const next = reviewed(w);
+    refuses(w, [...says(mend, next.id), 'GitHub check "lint" failed']);
+  });
+
+  test('is not made of a brief nobody answered, or of a commit that is on GitHub', () => {
+    const w = world();
+    const head = change(w);
+    commit(w.repo, { 'c.txt': 'x\n' });
+    review(w, 'HEAD');
+    refuses(w, `Next: clud-bug review ${head}`);
+    reviewed(w);
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:stacked');
+    refuses(w, `Next: clud-bug review ${head}`);
+  });
+
+  test('is named after a merge that left it behind', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    const more = commit(w.repo, { 'c.txt': 'x\n' });
+    const { id } = reviewed(w);
+    expect(lands(w)).toContain(`Left out of this merge: ${says(more, id)[0]}`);
+  });
+});
+
+describe('records', () => {
+  test('are found with 1 look at git, however many there are', () => {
+    const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const w = world();
+    change(w);
+    const { id, numbers } = reviewed(w);
+    const log = join(w.root, 'git.log');
+    writeFileSync(join(w.root, 'bin', 'git'), `#!/bin/sh\necho "$@" >> '${log}'\nexec '${real}' "$@"\n`);
+    chmodSync(join(w.root, 'bin', 'git'), 0o755);
+    const count = () => {
+      rmSync(log, { force: true });
+      expect(run(w, 'review', 'HEAD', '--after', id).stderr).toContain('nothing to review');
+      return readFileSync(log, 'utf8').split('\n').length;
+    };
+    const few = count();
+    for (let i = 0; i < 5; i++) {
+      for (const kind of ['brief', 'answer']) {
+        const text = readFileSync(join(w.repo, '.git/clud-bug', `${numbers[0]}.${kind}.json`), 'utf8');
+        write(w.repo, { [`.git/clud-bug/cb-00000${i}-1.${kind}.json`]: text.replaceAll(id, `cb-00000${i}`) });
+      }
+    }
+    expect(count()).toBe(few);
+  });
+
+  test.each(['', '{"number": "cb', 'null', '{}', '{"answer": {}}'])('a damaged answer file holding %j is named, with what to do', (damage) => {
+    const w = world();
+    change(w);
+    const { id, numbers } = reviewed(w);
+    const file = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.answer.json`);
+    writeFileSync(file, damage);
+    for (const args of [['land', '1'], ['review', 'HEAD', '--after', id]]) {
+      const r = run(w, ...args);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`clud-bug: ${file} is damaged`);
+      expect(r.stderr).toContain('then delete it and ask for a new review: clud-bug review <commit>');
+    }
+    expect(merges(w)).toEqual([]);
+  });
+
+  test('a reviewer that did answer, with no hook to save it, is told where the hooks are', () => {
+    const w = world();
+    change(w);
+    review(w, 'HEAD');
+    refuses(w, "(no answer yet; if it did answer, the hooks aren't set up: https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks)");
+  });
+});
+
+describe('a second, readable answer that says something blocks', () => {
+  const late = { ...bug, breaks: 'loses the order' };
+
+  test('holds the landing until a look closes it', () => {
+    const w = world();
+    change(w);
+    const { briefs, id, numbers } = reviewed(w);
+    answer(w, briefs[0], { findings: [late] });
+    const refused = refuses(w, [`refused answer ${numbers[0]} `, 'loses the order', `Next: clud-bug review HEAD --after ${id}`]);
+    const [out] = runPrinted(w, refused);
+    answer(w, out.slice(out.indexOf('[clud-bug review ')).trim(), { earlier: [{ n: 1, status: 'not real', why: 'looked' }] });
+    // The first answer still stands.
+    expect(JSON.parse(readFileSync(join(w.repo, '.git/clud-bug', `${numbers[0]}.answer.json`), 'utf8')).answer.findings).toEqual([]);
+    lands(w);
+  });
+
+  test('changes nothing when it is the first one again, or blocks nothing', () => {
+    const w = world();
+    change(w);
+    const { briefs } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    const before = readdirSync(join(w.repo, '.git/clud-bug'));
+    answer(w, briefs[0], { findings: [bug] });
+    expect(readdirSync(join(w.repo, '.git/clud-bug'))).toEqual(before);
+    answer(w, briefs[0], { findings: [nit] });
+    expect(readdirSync(join(w.repo, '.git/clud-bug')).filter((f) => f.includes('refused'))).toEqual([]);
+  });
+
+  test('holds when it takes back that a blocking finding was fixed', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    change(w, { 'b.txt': 'fixed\n' });
+    const look = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
+    answer(w, look.briefs[0], { earlier: [{ n: 1, status: 'still open' }] });
+    refuses(w, [`refused answer ${look.numbers[0]} `, `--after ${look.id}`]);
+  });
+});
+
+describe('init where there is no dev', () => {
+  test('names a command that works, and --lands', () => {
+    const w = world({ settings: null });
+    git(w.repo, 'push', '-q', 'origin', '--delete', 'dev');
+    git(w.repo, 'branch', '-qD', 'dev');
+    commit(w.repo, { 'wip.txt': 'x\n' });
+    git(w.repo, 'remote', 'set-head', 'origin', 'main');
+    const { stderr } = run(w, 'init');
+    expect(stderr).toContain('clud-bug init --lands <branch>');
+    const [, command] = /Run: (git push .*?), or /.exec(stderr);
+    expect(spawnSync('/bin/sh', ['-c', command], { cwd: w.repo, encoding: 'utf8' }).status, command).toBe(0);
+    // The work here stays out of it.
+    expect(devTip(w)).toBe(git(w.origin, 'rev-parse', 'main'));
+    expect(run(w, 'init').status).toBe(0);
   });
 });

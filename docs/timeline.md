@@ -13,10 +13,10 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12 (10 decisions)
+## 2026-12 (12 decisions)
 
-- **2026-12-24** — cludbug.dev is 1 page about the local tool *(site/one-page)* — [decisions-branches/site__one-page.md](decisions-branches/site__one-page.md)
-- *... 8 more decisions ...*
+- **2026-12-25** — A look also shows what the landing branch changed, a fetch touches only origin's copies, and a clone that can't tell asks GitHub *(fix/refused-answer-reasons)* — [decisions-branches/fix__refused-answer-reasons.md](decisions-branches/fix__refused-answer-reasons.md)
+- *... 10 more decisions ...*
 - **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
 ## 2026-09 (18 decisions)

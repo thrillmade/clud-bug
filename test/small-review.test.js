@@ -105,7 +105,7 @@ describe('the brief', () => {
     expect(briefs[0]).toContain('Look for: anything that could break, whether the docs still match the code');
     expect(briefs[0]).toContain(`"review": "${numbers[0]}"`);
     expect(briefs[0]).not.toMatch(/"reason"|"earlier"|say why/);
-    expect(saved(repo, `${numbers[0]}.brief.json`)).toMatchObject({ commit: head, start: dev, files: ['b.txt'], text: briefs[0] });
+    expect(saved(repo, `${numbers[0]}.brief.json`)).toMatchObject({ commit: head, start: dev, files: ['b.txt'], landed: [], text: briefs[0] });
   });
 
   test('is the same text to the letter, and the saved files hold the same fields', () => {
@@ -137,7 +137,7 @@ describe('the brief', () => {
       text(numbers[1], 'only this risk: money.'),
     ]);
     for (const [i, number] of numbers.entries()) {
-      const stored = { number, commit: head, start: dev, files: ['b.txt'], after: null, askReason: false, risks: ['money'], earlier: [], text: briefs[i] };
+      const stored = { number, commit: head, start: dev, files: ['b.txt'], landed: [], after: null, askReason: false, risks: ['money'], earlier: [], text: briefs[i] };
       expect(saved(repo, `${number}.brief.json`)).toStrictEqual(stored);
     }
     finish(repo, briefs[0], clean(numbers[0]));
@@ -316,7 +316,7 @@ describe('saving an answer', () => {
 
   test('clean, or not reviewed when a part was not checked or nothing came back', () => {
     const a = open();
-    expect(readReview(a.repo, a.number)).toMatchObject({ result: 'not reviewed', reviewers: [{ refused: 'no answer yet', model: null }] });
+    expect(readReview(a.repo, a.number)).toMatchObject({ result: 'not reviewed', reviewers: [{ refused: expect.stringMatching(/^no answer yet; /), model: null }] });
     finish(a.repo, a.brief, clean(a.number));
     expect(readReview(a.repo, a.number).result).toBe('clean');
 
@@ -418,7 +418,7 @@ describe('saving an answer', () => {
     hook(event(repo, [...first, later(`In clud-bug review ${number}, how sure?`), handback('Certain.')], 'Done.'));
     hook(event(repo, [...first, later('Say it again.'), handback(clean(number))], 'Done.'));
     expect(log(repo)).toBe('');
-    hook(event(repo, [...first, later('Sure?'), handback(clean(number, { findings: [bug] }))], 'Done.'));
+    hook(event(repo, [...first, later('Sure?'), handback(clean(number, { findings: [{ ...bug, blocks: false }] }))], 'Done.'));
     expect(log(repo)).toMatch(/never replaced/);
     expect(readReview(repo, number).result).toBe('clean');
   });
@@ -502,7 +502,9 @@ describe('saving an answer', () => {
       event(repo, [said(briefs[i])], clean(numbers[i], { findings: [{ ...bug, line: k + 1 }] }), { agent_id: `agent${i}-${k}` })));
     expect(await Promise.all(inputs.map(start))).toEqual(Array(12).fill(0));
     expect(readReview(repo, numbers[0]).result).toBe('findings');
-    expect(log(repo).match(/never replaced/g)).toHaveLength(10);
+    // The other 10 say something blocks too, so each is kept.
+    expect(log(repo).match(/so it holds the landing too/g)).toHaveLength(10);
+    for (const number of numbers) expect(readdirSync(folder(repo)).filter((f) => f.startsWith(number) && f.endsWith('.refused.json'))).toHaveLength(5);
     expect(readdirSync(folder(repo)).filter((f) => f.startsWith('.'))).toEqual([]);
   });
 });
@@ -625,7 +627,7 @@ describe('a second look', () => {
   test('is refused after a review that did not happen, or for a commit that does not build on it', () => {
     const { repo, head, number } = open();
     const fix = commit(repo, { 'a.txt': 'fixed\n' });
-    expect(run(repo, 'review', fix, '--after', number).stderr).toContain(`${idOf(number)} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: no answer yet)`);
+    expect(run(repo, 'review', fix, '--after', number).stderr).toContain(`${idOf(number)} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: no answer yet; `);
     expect(run(repo, 'review', fix, '--after', 'cb-000000').stderr).toMatch(/there is no review/);
     finish(repo, saved(repo, `${number}.brief.json`).text, clean(number));
     git(repo, 'reset', '-q', '--hard', `${head}~1`);
@@ -805,7 +807,7 @@ test('personal git settings cannot hide a change from the files or the diff', ()
   expect(diff.stdout).not.toContain('\u001b');
 });
 
-test.each(['db', 'db/'])('a risky folder written "%s" covers everything under it', (folderName) => {
+test.each(['db', 'db/', '/db', './db/', './/db', '/db/**', './db/*'])('a risky folder written "%s" covers everything under it', (folderName) => {
   const { repo } = repoWith({ [SETTINGS]: on({ risky: { [folderName]: 'saved data' } }) });
   const { briefs } = review(repo, commit(repo, { 'db/x/1.sql': 'x\n' }));
   expect(briefs[1]).toContain('only this risk: saved data.');
