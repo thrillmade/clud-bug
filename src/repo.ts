@@ -134,12 +134,15 @@ function switchingOn(repo: string, all: Map<string, string>, texts: (string | nu
   return { lands: branch, ref, since: null, risky: {} };
 }
 
-/** The settings file as `commit` changes it from where it left `ref`, or null: a copy it never touched mends nothing. */
+/**
+ * The settings file as `commit` changes it from where it left `ref`, or null: a copy it never touched mends nothing.
+ * Where the 2 merged each other it left `ref` more than once, and a copy from any of those times is untouched too.
+ */
 function changedFile(repo: string, ref: string | undefined, commit: string): string | null {
-  const base = ref ? git(repo, ['merge-base', ref, commit]).out.trim() : '';
-  if (!base) return null;
-  const [before, mine] = settingsFiles(repo, [base, commit]);
-  return mine === before ? null : mine!;
+  const bases = ref ? git(repo, ['merge-base', '--all', ref, commit]).out.split('\n').filter(Boolean) : [];
+  if (!bases.length) return null;
+  const [mine, ...before] = settingsFiles(repo, [commit, ...bases]);
+  return before.includes(mine!) ? null : mine!;
 }
 
 /**
@@ -285,17 +288,35 @@ export function filesIn(repo: string, start: string, commit: string): string[] {
  * the change left the landing branch, `base`. `landed` holds what those can miss: each file the landing branch
  * changed in the meantime and the change still differs on, as when a conflict was settled with our own side.
  * It is compared with `bases`, the landing branch as the change has it; what landed after that, git merges.
+ * This is the 1 answer to what a change is. With no `before` and both lists empty, landing it alters nothing.
  */
 export function coverage(repo: string, base: string, before: string | null, commit: string) {
   const bases = gitOut(repo, ['merge-base', '--all', base, commit]).split('\n');
   const start = before ?? bases[0]!;
-  const from = gitOut(repo, ['merge-base', ...(before ? [base, before] : ['--octopus', ...bases])]);
-  const landed = bases.filter((b) => b !== from).flatMap((b) => {
+  const shared = git(repo, ['merge-base', '--all', ...(before ? [base, before] : ['--octopus', ...bases])]);
+  if (!shared.ok && shared.err) throw new Error(`git merge-base: ${shared.err}`);
+  // With no ancestor in common, everything on the landing branch landed in the meantime.
+  const from = shared.ok ? shared.out.trim().split('\n') : [gitOut(repo, ['hash-object', '-t', 'tree', '/dev/null'])];
+  const landed = bases.filter((b) => !from.includes(b)).flatMap((b) => {
     const differs = new Set(filesIn(repo, b, commit));
-    return filesIn(repo, from, b).filter((f) => differs.has(f));
+    return from.flatMap((f) => filesIn(repo, f, b)).filter((f) => differs.has(f));
   });
-  return { start, files: filesIn(repo, start, commit), landed: [...new Set(landed)].sort(), bases };
+  const files = filesIn(repo, start, commit);
+  if (!before && !files.length && !landed.length) landed.push(...altered(repo, base, commit));
+  return { start, files, landed: [...new Set(landed)].sort(), bases };
 }
+
+/** The files on `base` that merging `commit` would alter. Where git can't settle one, it is altered too. */
+function altered(repo: string, base: string, commit: string): string[] {
+  const made = git(repo, ['merge-tree', '--write-tree', base, commit]);
+  const tree = made.out.split('\n')[0]!;
+  if (!tree) throw new Error(`git merge-tree: ${made.err}`);
+  return filesIn(repo, base, tree);
+}
+
+/** Whether what a review covered is still what it has to cover, worked out again as `now`. */
+export const covers = (r: { start: string; files: string[]; landed: string[] }, now: ReturnType<typeof coverage>) =>
+  r.start === now.start && JSON.stringify([r.files, r.landed]) === JSON.stringify([now.files, now.landed]);
 
 /** The named risks that call for a second reviewer. Empty when nothing names one. */
 export function namedRisks(files: string[], settings: Settings): string[] {
@@ -312,14 +333,17 @@ export function namedRisks(files: string[], settings: Settings): string[] {
 }
 
 /** 20 or more changed lines outside docs, no decision file, in a repository that keeps them. */
-export function needsReason(repo: string, start: string, commit: string, settings: Settings): boolean {
+export function needsReason(repo: string, bases: string[], commit: string, settings: Settings): boolean {
   if (!git(repo, ['cat-file', '-e', `${settings.ref}:${DECISIONS}`]).ok) return false;
-  if (filesIn(repo, start, commit).some((f) => f.startsWith(`${DECISIONS}/`))) return false;
-  let lines = 0;
-  for (const row of gitOut(repo, diffArgs('--numstat', '-z', start, commit)).split('\0')) {
-    const [added, removed, path] = row.split('\t');
-    if (!path || path.startsWith('docs/') || /\.mdx?$/.test(path)) continue;
-    lines += (Number(added) || 0) + (Number(removed) || 0);
-  }
-  return lines >= 20;
+  // Where the change and the landing branch merged each other, any base that calls for one is enough.
+  return bases.some((start) => {
+    if (filesIn(repo, start, commit).some((f) => f.startsWith(`${DECISIONS}/`))) return false;
+    let lines = 0;
+    for (const row of gitOut(repo, diffArgs('--numstat', '-z', start, commit)).split('\0')) {
+      const [added, removed, path] = row.split('\t');
+      if (!path || path.startsWith('docs/') || /\.mdx?$/.test(path)) continue;
+      lines += (Number(added) || 0) + (Number(removed) || 0);
+    }
+    return lines >= 20;
+  });
 }

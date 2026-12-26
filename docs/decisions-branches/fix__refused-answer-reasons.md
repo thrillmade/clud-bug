@@ -21,8 +21,11 @@
 
 **Implications:**
 - `review` and `land` work out the file lists with 1 function, and a brief has a second list, `landed`
-- 1 fetch for `land`, `check`, and `init`, which brings every branch in a clone of 1 branch too
-- In a project without clud-bug, a merge or a push to `dev` now asks GitHub, and other pushes don't
+- That function also says when a change needs no review: its lists are empty and landing it alters nothing. Asking 1 merge base let a change that undid landed work in, when the change and `dev` had merged each other
+- A reason, too, is measured from every merge base. A settings file mends a broken one only if it differs from the copy at every one
+- 1 fetch for all 4 commands, which brings every branch in a clone of 1 branch too. `review` goes on when it fails, and `land` then takes 1 more look
+- In a project without clud-bug, a merge or a push to `dev` now asks GitHub, and other pushes don't. When GitHub can't be asked both pass, or merges would stop in projects that never used clud-bug
+- A reviewed commit that was never pushed is named before the other reasons, not in place of them, and not to be pushed while a blocking finding is open there
 - A later readable answer that says something blocks holds the landing
 - Records are found with 1 git command for each run
 

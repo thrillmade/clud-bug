@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { type Brief, Damaged, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readAnswer, readBrief, readRefused, readReview, recordDir, replace, reviewOf, type Saved, saysBlocks, write } from './record.js';
+import { type Answer, type Brief, Damaged, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readAnswer, readBrief, readRefused, readReview, recordDir, replace, reviewOf, type Saved, saysBlocks, write } from './record.js';
 import { type Call, wroteIn } from './wrote.js';
 
 interface Entry {
@@ -164,7 +164,19 @@ export function agentFinished(input: string): void {
     }
 
     if (saved.answer && write(dir, `${number}.answer.json`, saved)) return;
-    const first = readAnswer(at, number)?.answer;
+    const holding = (a: Answer) => a.findings.some((f) => f.blocks) || a.earlier.some((e, i) => e.status === 'still open' && brief.earlier[i]!.blocks);
+    let first: Answer | undefined;
+    try {
+      first = readAnswer(at, number)?.answer;
+    } catch (e) {
+      if (!(e instanceof Damaged)) throw e;
+      // What the damaged one said can't be compared, so this one is kept beside it.
+      if (saved.answer) {
+        if (holding(saved.answer)) saved.holds = true;
+        delete saved.answer;
+        saved.refused = 'it already has one, which is damaged';
+      }
+    }
     // A refused one that says something blocks is saved below, beside the readable answer.
     if (first && (saved.answer || !saysBlocks(report ?? ''))) {
       // Only a second, different answer is worth a line. Talk after a saved one is not.
@@ -175,7 +187,7 @@ export function agentFinished(input: string): void {
         return;
       }
       if (!other || isDeepStrictEqual(other, first)) return;
-      if (!other.findings.some((f) => f.blocks) && !other.earlier.some((e, i) => e.status === 'still open' && brief.earlier[i]!.blocks)) {
+      if (!holding(other)) {
         lines.push([dir, `a later answer for ${number} was not saved: it already has one, which is never replaced`]);
         return;
       }
@@ -184,9 +196,12 @@ export function agentFinished(input: string): void {
       saved.refused = 'it already has one, but this one says something blocks, so it holds the landing too';
     }
     // Each refused answer is its own file, and none is ever replaced: any of them may hold a finding.
-    const name = `${number}.refused.json`;
-    if (!write(dir, name, saved) && readRefused(`${dir}/${name}`)?.report !== report) {
-      write(dir, `${number}.${hashOf(report ?? '')}.refused.json`, saved);
+    const hash = hashOf(report ?? '');
+    for (const name of [number, `${number}.${hash}`, `${number}.${hash}holds`]) {
+      if (write(dir, `${name}.refused.json`, saved)) break;
+      const there = readRefused(`${dir}/${name}.refused.json`);
+      // The same text saved before it counted as holding doesn't hold by itself.
+      if (there && there.report === report && (there.holds || !saved.holds)) break;
     }
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
     replace(dir, `${number}.why.json`, saved.refused);

@@ -15,13 +15,15 @@ It catches mistakes, not bad intent. Someone who wants to get around it can.
    - An agent that wrote in the repository can't review it: it used an edit tool on a file in it or in 1 of its worktrees before the brief, or anything but the reading tools between 2 reviews, when the chat asked it for something else. Copies of its own and worktrees under a temporary folder are fine.
    - Shell commands during a review aren't judged.
    - The brief has to be there whole. The chat may add to it, and what it added is saved too.
-   - A readable answer is never replaced or edited; to correct one, ask for a second look. A later, different one that says something blocks is kept beside it, and holds the landing until a look closes it. If an answer couldn't be read, the chat can ask the same agent to finish it. A key we don't know, or 2 answer blocks that differ, can't be read.
-4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one. If a finding is already fixed in the commit the last look reviewed, the next look needs no new change: it only checks the earlier findings. A new commit that changes no files gets a look too.
+   - A readable answer is never replaced or edited; to correct one, ask for a second look. A later, different one that says something blocks is kept beside it, and holds the landing until a look closes it, even if the same text was refused earlier. Beside a damaged one, any later answer is kept. If an answer couldn't be read, the chat can ask the same agent to finish it. A key we don't know, or 2 answer blocks that differ, can't be read.
+4. If something has to be fixed, `clud-bug review <new commit> --after <review number>` prints a brief for 1 second look, at the fix only. If the fix brings in a risk the first review didn't name, there are 2: the first gets the earlier findings, and the second looks only at the new risk. A review takes 1 second look that was reviewed; the next fix goes after that one. A look whose file lists no longer match the change doesn't count here. If a finding is already fixed in the commit the last look reviewed, the next look needs no new change: it only checks the earlier findings. A new commit that changes no files gets a look too.
 5. Push. `clud-bug land <pull request or branch>` checks the record, then merges.
 
-**What a look covers.** The files that changed since the last look, and each file the landing branch changed in the meantime where the change still differs from it. Settling a conflict with the change's own side can undo work that landed, and nothing since the last look shows that. The brief lists those files apart, with the command that shows them against the landing branch as it was last merged in. A risk named on one of them counts like any other. A first review covers them too, when the change and the landing branch have merged each other. A merge git makes by itself needs no look.
+**What a look covers.** The files that changed since the last look, and each file the landing branch changed in the meantime where the change still differs from it. Settling a conflict with the change's own side can undo work that landed, and nothing since the last look shows that. The brief lists those files apart, with the command that shows them against the landing branch as it was last merged in. A risk named on one of them counts like any other. A first review covers them too, when the change and the landing branch have merged each other. Where the landing branch took in a history that shares no commit with the change, every file in it counts as changed in the meantime. A merge git makes by itself needs no look.
 
-**A missing reason.** When a change has 20 or more changed lines outside docs and touches no decision file, in a repository that keeps them (`docs/decisions-branches/`), the first brief also asks whether the change says why it was made. Docs are `docs/**` and `*.md` or `*.mdx` files.
+**What needs no review.** Only a change whose own lists are both empty and that leaves every file on the landing branch as it is when it lands. `review` and `land` work that out the same way, so whenever `land` asks for a review, `review` can make one.
+
+**A missing reason.** When a change has 20 or more changed lines outside docs and touches no decision file, in a repository that keeps them (`docs/decisions-branches/`), the first brief also asks whether the change says why it was made. When the change and the landing branch have merged each other, it is measured from each commit they last shared, and any 1 that calls for a reason is enough. Docs are `docs/**` and `*.md` or `*.mdx` files.
 
 ## Settings
 
@@ -93,15 +95,15 @@ The text says something blocks when the word "block" is left in it, in any case,
 
 `land` fetches first and judges what GitHub has now. It takes `--merge` (it squashes otherwise), `--subject`, `--body-file`, and `--owner`.
 
-`land`, `check`, and `init` fetch every branch, in a clone of 1 branch too. Whatever your git settings say, that fetch changes nothing but origin's copies of branches (`refs/remotes/origin/*`), and drops the copies of branches deleted on GitHub. It gets no more history: where a shallow clone's history is too short, run `git fetch --unshallow`.
+All 4 commands fetch every branch first, in a clone of 1 branch too. When `review` can't, it says so and goes by the copy here. A repository with no `origin` has nothing to fetch. Whatever your git settings say, that fetch changes nothing but origin's copies of branches (`refs/remotes/origin/*`), and drops the copies of branches deleted on GitHub. It also drops other refs kept under `refs/remotes/origin/`, such as pull requests, and your next `git fetch` brings them back. It gets no more history: where a shallow clone's history is too short, run `git fetch --unshallow`.
 
-For `land`, `check`, and `init`, a fetch gets 5 minutes and every other git command 20 seconds. A git command that is stopped ends the run with what stopped it, and is never read as a no.
+A fetch gets 5 minutes and every other git command 20 seconds. A git command that is stopped ends the run with what stopped it, and is never read as a no; only `review`'s fetch may fail.
 
-It refuses, with every reason at once and the next command for each:
+It refuses, with every reason at once and the next command for each. A command names the pull request's own commit, never `HEAD`; after a fix, put the new commit in its place:
 
 - A pull request into any branch that isn't the landing branch. `main` and `master` always.
 - A commit that wasn't reviewed. 1 exception: the landing branch was merged into it afterward, and git makes the same files from that merge by itself.
-- A review whose file lists don't match the change, worked out again.
+- A review whose file lists don't match the change, worked out again. For a second look, 1 more look after the same review is enough.
 - Fewer reviewers than the change needs by today's settings, or the same agent counted twice.
 - A blocking finding from any review of a commit in the change, refused answers included, until a later look in its own chain says it's fixed. A look closes only what its brief listed, so a finding that arrives later stays open. `--owner "<their words>"` lets it through, and nothing else, and saves the words and the finding.
 - A missing reason. A second look asks again until an answer says written, or not needed and why.
@@ -109,18 +111,18 @@ It refuses, with every reason at once and the next command for each:
 - A change to the settings file that isn't valid or names another landing branch. A broken file on the landing branch is mended this way: the change's settings judge it, with 2 reviewers.
 - A check on GitHub that hasn't finished, or whose latest run for its event didn't pass or skip. When GitHub lists none, `land` looks again after 20 seconds. One that failed is refused even where GitHub doesn't require it. If it doesn't matter, a person merges on GitHub, and `check` lists the commit.
 
-When this clone holds a review of a newer commit that builds on GitHub's and isn't on GitHub, `land` names it and the push, in place of another review of the older one. If it merges anyway, it says what it left out.
+When this clone holds a review of a newer commit that builds on GitHub's and isn't on GitHub, `land` names it and the push first, and then every reason about the commit on GitHub. While a blocking finding is open at the newer commit, it names the finding and doesn't offer the push. If it merges anyway, it says what it left out, with any blocking finding open there.
 
 Amending or rebasing drops the reviews of the commits that are gone, findings included. Reviews of commits still in the change stay: amend only the fix, and the first finding is open again, with `land` naming a new look after that review. With no reviewed commit left, it takes a fresh review of the whole change.
 
-It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pull request that changes no files needs no review. Findings that don't block are printed to be filed.
+It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pull request that [changes nothing](#how-a-change-lands) needs no review. Findings that don't block are printed to be filed.
 
 It prints what the hook couldn't save about the reviews it lands. If the note can't be written, `land` says what to run. Run again on a merged pull request, it writes a missing note, and only if the review holds up.
 
 ## The other 2 commands
 
 - `clud-bug check` lists the commits on the landing branch since `since` that have no record, and who wrote each. It follows first parents, skips commits that change no files, and exits 1 if any are left. This finds work merged with GitHub's button or from another machine.
-- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped. Where origin has no such branch, it prints the command that makes one from the default branch. It names what an older clud-bug left in the repository (a git `pre-push` hook, `.github/workflows/clud-bug-*.yml`, and a hook in `.claude/settings.json`) and says what to do with each. It deletes none of them.
+- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped. Where origin has no such branch, it prints the command that makes one from the branch origin says is its default. If origin doesn't say, it prints no command, only what to make. It names what an older clud-bug left in the repository (a git `pre-push` hook, `.github/workflows/clud-bug-*.yml`, and a hook in `.claude/settings.json`) and says what to do with each. It deletes none of them.
 
 ## Hooks
 
@@ -133,8 +135,9 @@ Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn
   - Where the command says push or merge, a program that is all 1 variable it can't read, such as `$CMD` or `eval "$CMD"`, is refused.
   - A GraphQL query it can't read in full passes only if what it can read shows a query, or a mutation with its field written out.
   - It doesn't guard `main`. Nothing lands there with this tool, so a push to it passes. Protect it on GitHub.
-  - A branch pushed by its name alone goes where git would send it: `remote.<name>.push` first, then its upstream if `push.default` is `upstream`.
-  - A clone that is shallow, has 1 branch, or hasn't fetched may not know that the repository is switched on. When nothing in it says so, the hook asks GitHub about a merge, and about a push to `dev`, and nothing else. If GitHub isn't the host or can't be asked, the push passes. The host has to have `github` in its name.
+  - A branch pushed by its name alone goes where git would send it: `remote.<name>.push` first, then its upstream if `push.default` is `upstream`. A delete goes by the name as written. Flags are read as git reads them, short ones run together (`-fd`) and long ones cut short (`--del`) included.
+  - A push that can move or delete the landing branch along with others counts as a push to it: `--mirror`, a remote set to `mirror`, `--prune` with every branch, and a pattern that reaches it.
+  - A clone that is shallow, has 1 branch, or hasn't fetched may not know that the repository is switched on. When nothing in it says so, the hook asks GitHub about a merge, and about a push to `dev`, and nothing else. If GitHub can't be asked, both pass. A push also passes if GitHub isn't the host, which has to have `github` in its name. The questions for 1 command get 12 seconds in all. Where the settings file on GitHub isn't a JSON object, the command is refused, with the file and branch named, if "since" is in it. Without that, the branch was never switched on.
   - For a merge in another repository it asks GitHub, looking at `dev` and at the branch the default branch names. If GitHub can't be asked, the merge is refused. A push to another repository's address isn't judged: it passes without asking.
 
 This needs clud-bug 2.0.0 or later. Paste this into the settings, merged with any hooks already there. `clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.

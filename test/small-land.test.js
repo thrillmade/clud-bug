@@ -18,6 +18,8 @@ const merges = (w) => gh(w).calls.filter((c) => c[1] === 'merge');
 const note = (w, sha) => JSON.parse(git(w.repo, 'notes', '--ref=clud-bug', 'show', sha));
 const noNotes = (w) => expect(git(w.repo, 'notes', '--ref=clud-bug', 'list')).toBe('');
 const devTip = (w) => git(w.origin, 'rev-parse', 'dev');
+/** The pull request's commit, as GitHub has it. */
+const tip = (w) => git(w.origin, 'rev-parse', 'feat');
 
 /** `land 1` refuses, says `what`, and merges nothing. */
 function refuses(w, what, ...args) {
@@ -290,7 +292,7 @@ describe('a blocking finding', () => {
 
   test('refuses', () => {
     const { w, id } = open();
-    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review ${tip(w)} --after ${id}`, '--owner "<their words>"']);
   });
 
   test("goes through with the owner's words, which are saved", () => {
@@ -335,7 +337,7 @@ describe('a missing reason', () => {
 
   test('refuses', () => {
     const { w, id } = open({ status: 'missing' });
-    refuses(w, ["the change doesn't say why it was made.", 'Add a file in docs/decisions-branches/ and commit.', `Next: clud-bug review HEAD --after ${id}`]);
+    refuses(w, ["the change doesn't say why it was made.", 'Add a file in docs/decisions-branches/ and commit.', `Next: clud-bug review ${tip(w)} --after ${id}`]);
   });
 
   test.each([{ status: 'written' }, { status: 'not needed', why: 'generated' }])('%o lands', (reason) => {
@@ -644,7 +646,7 @@ describe('init', () => {
   test('refuses main, a branch origin does not have, and a file it cannot read', () => {
     const w = world({ settings: null });
     expect(run(w, 'init', '--lands', 'main').stderr).toContain('main and master are refused');
-    expect(run(w, 'init', '--lands', 'join').stderr).toContain('origin has no join branch. Run: git push origin HEAD:refs/heads/join, or name');
+    expect(run(w, 'init', '--lands', 'join').stderr).toContain('origin has no join branch. Run: git push origin origin/main:refs/heads/join, or name');
     write(w.repo, { [SETTINGS]: '{ nope' });
     expect(run(w, 'init').stderr).toContain('is not a JSON object');
     expect(readdirSync(join(w.repo, '.claude/skills'))).toEqual(['.clud-bug.json']);
@@ -757,7 +759,7 @@ describe('a blocking finding stays open until a later look in its own chain', ()
     const a = found(w);
     change(w, { 'c.txt': 'x\n' });
     reviewed(w);
-    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review HEAD --after ${a}`]);
+    refuses(w, ['blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review ${tip(w)} --after ${a}`]);
   });
 
   test('though the other review of that commit got a clean second look', () => {
@@ -769,7 +771,7 @@ describe('a blocking finding stays open until a later look in its own chain', ()
     const { briefs } = reviewed(w, ['HEAD', '--after', b], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
     // The second look is told about everything open in the change.
     expect(briefs[0]).toContain('1. b.txt:1 wrong total');
-    refuses(w, ['blocking finding still open', `Next: clud-bug review HEAD --after ${a}`]);
+    refuses(w, ['blocking finding still open', `Next: clud-bug review ${tip(w)} --after ${a}`]);
     reviewed(w, ['HEAD', '--after', a], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
     lands(w);
   });
@@ -815,10 +817,10 @@ describe('a finding that arrives after the second look was asked for', () => {
     const second = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]).id;
     const late = { ...bug, breaks: 'loses the order' };
     answer(w, briefs[1], { findings: [late] });
-    const refused = refuses(w, ['blocking finding still open: b.txt:1 loses the order.', `Next: clud-bug review HEAD --after ${second}`]);
+    const refused = refuses(w, ['blocking finding still open: b.txt:1 loses the order.', `Next: clud-bug review ${tip(w)} --after ${second}`]);
     expect(refused).not.toContain('wrong total');
-    change(w, { 'b.txt': 'fixed again\n' });
-    const [out] = runPrinted(w, refused);
+    expect(refused).toContain(`Name the new commit in place of ${tip(w).slice(0, 10)}:`);
+    const [out] = runPrinted(w, refused, change(w, { 'b.txt': 'fixed again\n' }));
     const next = out.slice(out.indexOf('[clud-bug review ')).trim();
     expect(next).toContain('1. b.txt:1 loses the order');
     expect(next).not.toContain('wrong total');
@@ -907,7 +909,7 @@ describe('a refused answer that says something blocks', () => {
   ])('is shown whole, and 1 look closes it: %s', (_, report) => {
     const { w, id, numbers } = open(report);
     reviewed(w);
-    const refused = refuses(w, ['deletes every row', `Next: clud-bug review HEAD --after ${id}`, '--owner "<their words>"']);
+    const refused = refuses(w, ['deletes every row', `Next: clud-bug review ${tip(w)} --after ${id}`, '--owner "<their words>"']);
     expect(refused.match(item(numbers[0]))).toHaveLength(1);
     const brief = close(w, id);
     expect(rows(brief)).toHaveLength(1);
@@ -970,7 +972,7 @@ describe('a refused answer that says something blocks', () => {
   ])('stays open after a clean review: the answer %s', (_, report) => {
     const { w, id, numbers } = open(report);
     reviewed(w);
-    const refused = refuses(w, ['wrong total', `Next: clud-bug review HEAD --after ${id}`]);
+    const refused = refuses(w, ['wrong total', `Next: clud-bug review ${tip(w)} --after ${id}`]);
     expect(refused.match(item(numbers[0]))).toHaveLength(1);
     const [out] = runPrinted(w, refused);
     expect(looks(out)).toMatch(item(numbers[0]));
@@ -1103,12 +1105,13 @@ describe('a second look that was not reviewed', () => {
   });
 });
 
-/** Runs each command `land` printed after "Next:", as printed. */
-function runPrinted(w, stderr) {
+/** Runs each command `land` printed after "Next:", as printed, or with the commit `now` where it says to name the new one. */
+function runPrinted(w, stderr, now) {
   const bin = temp();
   writeFileSync(join(bin, 'clud-bug'), `#!/bin/sh\nexec '${process.execPath}' '${MAIN}' "$@"\n`);
   chmodSync(join(bin, 'clud-bug'), 0o755);
-  const commands = [...new Set([...stderr.matchAll(/^ *Next: (.+)$/gm)].map((m) => m[1]))];
+  const commands = [...new Set([...stderr.matchAll(/^ *Next: (.+)$/gm)].map((m) => m[1]))]
+    .map((c) => (now ? c.replace(/^clud-bug review \w+/, `clud-bug review ${now}`) : c));
   expect(commands.length, stderr).toBeGreaterThan(0);
   return commands.map((command) => {
     const r = spawnSync('/bin/sh', ['-c', command], { cwd: w.repo, encoding: 'utf8', env: { ...w.env, PATH: `${bin}:${w.env.PATH}` } });
@@ -1190,8 +1193,7 @@ describe('every command land prints runs as printed', () => {
     const [w, first] = setUp();
     const r = run(w, 'land', '1');
     expect(r.status, r.stdout).toBe(1);
-    first?.();
-    runPrinted(w, r.stderr);
+    runPrinted(w, r.stderr, first?.());
   });
 });
 
@@ -1433,6 +1435,87 @@ describe('a merge of the landing branch that drops what landed there', () => {
     change(w, { 'c.txt': 'x\n' });
     expect(review(w, 'HEAD').briefs[0]).toMatch(/- security\.txt/);
   });
+
+  // Which of the 2 merge bases git names first goes by their times.
+  test.each(['dev', 'the change'])('is reviewed, and never lands as a change to no files, where both merged each other and %s is the older', async (older) => {
+    const w = world();
+    const steps = [() => moveDev(w, { 'security.txt': 'login check\n' }), () => change(w)];
+    if (older !== 'dev') steps.reverse();
+    steps[0]();
+    await new Promise((r) => setTimeout(r, 1100));
+    steps[1]();
+    const landed = devTip(w);
+    reviewed(w);
+    lands(w, '1', '--merge');
+    git(w.repo, 'fetch', '-q');
+    git(w.repo, 'merge', '-q', '-s', 'ours', '-m', 'Merge dev', landed);
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    pr(w, { state: 'OPEN', merged: undefined, oid: undefined });
+    setGh(w, (s) => (s.calls = []));
+    const brief = look(w);
+    expect(brief).toContain('- security.txt');
+    answer(w, brief, { findings: [{ ...bug, breaks: 'drops the login check' }] });
+    refuses(w, 'drops the login check');
+  });
+
+  test('lists everything on a line of the landing branch that shares no commit with the change', () => {
+    const w = world();
+    change(w);
+    // Both take in the same work, which started from nothing.
+    git(w.repo, 'checkout', '-q', '--orphan', 'import');
+    git(w.repo, 'rm', '-rqf', '.');
+    const other = commit(w.repo, { 'import.txt': 'i\n' });
+    const join_ = (onto, how) => {
+      git(w.repo, 'checkout', '-q', '--detach', onto);
+      git(w.repo, 'merge', '-q', '--allow-unrelated-histories', '-s', how, '-m', 'Take in the import', other);
+    };
+    join_('origin/dev', 'ort');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:dev');
+    join_('feat', 'ours');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    const brief = look(w);
+    expect(brief).toContain('- b.txt');
+    expect(beside(brief)[1]).toBe('- import.txt');
+    reviewed(w);
+    lands(w);
+  });
+});
+
+describe('an old copy of the landing branch', () => {
+  /** A review, and then a merge of a dev whose newest commit, held in `there`, this clone's own copy lacks. */
+  function behind() {
+    const w = world();
+    change(w);
+    const first = reviewed(w);
+    const old = git(w.repo, 'rev-parse', 'origin/dev');
+    const there = moveDev(w, { 'security.txt': 'login check\n' });
+    git(w.repo, 'fetch', '-q', w.origin, 'dev');
+    git(w.repo, 'merge', '-q', '-s', 'ours', '-m', 'Merge dev', there);
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:feat');
+    git(w.repo, 'update-ref', 'refs/remotes/origin/dev', old);
+    return { w, first };
+  }
+
+  test('is brought up to date by review, so that land agrees', () => {
+    const { w, first } = behind();
+    const { briefs } = reviewed(w, ['HEAD', '--after', first.id]);
+    expect(briefs[0]).toContain('These files also changed on dev');
+    lands(w);
+  });
+
+  test('is said to be one where it cannot be, and the look is taken again', () => {
+    const { w, first } = behind();
+    git(w.repo, 'remote', 'set-url', 'origin', join(w.root, 'nowhere'));
+    const r = run(w, 'review', 'HEAD', '--after', first.id);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("clud-bug: can't fetch, so this goes by the copy of origin here (");
+    answer(w, r.stdout.slice(r.stdout.indexOf('[clud-bug review ')).trim());
+    git(w.repo, 'remote', 'set-url', 'origin', w.origin);
+    // Its list lacks what landed. The first review still stands, so 1 look after it is enough.
+    const [out] = runPrinted(w, refuses(w, ["covered don't match the change now.", `Next: clud-bug review ${tip(w)} --after ${first.id}`]));
+    answer(w, out.slice(out.indexOf('[clud-bug review ')).trim());
+    lands(w);
+  });
 });
 
 describe('the fetch', () => {
@@ -1541,9 +1624,9 @@ describe('a reviewed commit that was never pushed', () => {
     const fix = commit(w.repo, { 'b.txt': 'fixed\n' });
     const look = reviewed(w, ['HEAD', '--after', id], [{ earlier: [{ n: 1, status: 'fixed' }] }]);
     const refused = refuses(w, says(fix, look.id));
-    // Not the look that was already taken.
-    expect(refused).not.toContain('Next: clud-bug review');
-    runPrinted(w, refused);
+    // First, with what the commit on GitHub lacks after it.
+    expect(refused.indexOf(fix.slice(0, 10))).toBeLessThan(refused.indexOf('blocking finding still open: b.txt:1 wrong total.'));
+    runPrinted(w, /^ *Next: git push .*/m.exec(refused)[0]);
     lands(w);
     expect(git(w.origin, 'show', 'dev:b.txt')).toBe('fixed');
   });
@@ -1554,7 +1637,7 @@ describe('a reviewed commit that was never pushed', () => {
     commit(w.repo, { 'c.txt': 'x\n' });
     const top = commit(w.repo, { 'd.txt': 'x\n' });
     const { id } = reviewed(w);
-    expect(refuses(w, [...says(top, id), "If it doesn't belong, run clud-bug review "])).not.toContain('Next: clud-bug review');
+    refuses(w, [...says(top, id), `commit ${tip(w).slice(0, 10)} has no review.`, `Next: clud-bug review ${tip(w)}`]);
     pr(w, { checks: [{ context: 'lint', state: 'ERROR' }] });
     refuses(w, [...says(top, id), 'GitHub check "lint" failed']);
     // Also when the commit on GitHub was reviewed, and only the check stands in the way.
@@ -1582,6 +1665,30 @@ describe('a reviewed commit that was never pushed', () => {
     const more = commit(w.repo, { 'c.txt': 'x\n' });
     const { id } = reviewed(w);
     expect(lands(w)).toContain(`Left out of this merge: ${says(more, id)[0]}`);
+  });
+
+  test('is not to be pushed while a blocking finding is open there, and nothing else is hidden', () => {
+    const w = world();
+    change(w);
+    const first = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    git(w.repo, 'checkout', '-qb', 'other-work');
+    const more = commit(w.repo, { 'c.txt': 'c\n' });
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [{ ...bug, breaks: 'leaks a secret' }] }]);
+    const refused = refuses(w, [`was reviewed as ${id} but isn't on GitHub, and a blocking finding is still open there: b.txt:1 leaks a secret; b.txt:1 wrong total.`,
+      'fix that before you push it', `Next: clud-bug review ${more} --after ${id}`,
+      '- blocking finding still open: b.txt:1 wrong total.', `Next: clud-bug review ${tip(w)} --after ${first.id}`]);
+    expect(refused).not.toContain('git push');
+    expect(refused).not.toContain('HEAD');
+    runPrinted(w, refused);
+  });
+
+  test('is said to have a blocking finding when a merge leaves it behind', () => {
+    const w = world();
+    change(w);
+    reviewed(w);
+    commit(w.repo, { 'c.txt': 'x\n' });
+    reviewed(w, ['HEAD'], [{ findings: [{ ...bug, breaks: 'the landed part leaks a secret' }] }]);
+    expect(lands(w)).toMatch(/Left out of this merge: .* isn't on GitHub, and a blocking finding is still open there: b\.txt:1 the landed part leaks a secret\./);
   });
 });
 
@@ -1640,7 +1747,7 @@ describe('a second, readable answer that says something blocks', () => {
     change(w);
     const { briefs, id, numbers } = reviewed(w);
     answer(w, briefs[0], { findings: [late] });
-    const refused = refuses(w, [`refused answer ${numbers[0]} `, 'loses the order', `Next: clud-bug review HEAD --after ${id}`]);
+    const refused = refuses(w, [`refused answer ${numbers[0]} `, 'loses the order', `Next: clud-bug review ${tip(w)} --after ${id}`]);
     const [out] = runPrinted(w, refused);
     answer(w, out.slice(out.indexOf('[clud-bug review ')).trim(), { earlier: [{ n: 1, status: 'not real', why: 'looked' }] });
     // The first answer still stands.
@@ -1657,6 +1764,48 @@ describe('a second, readable answer that says something blocks', () => {
     expect(readdirSync(join(w.repo, '.git/clud-bug'))).toEqual(before);
     answer(w, briefs[0], { findings: [nit] });
     expect(readdirSync(join(w.repo, '.git/clud-bug')).filter((f) => f.includes('refused'))).toEqual([]);
+  });
+
+  test('holds when the same text was refused before the first answer', () => {
+    const w = world();
+    change(w);
+    const { id } = reviewed(w, ['HEAD'], [{ findings: [bug] }]);
+    change(w, { 'b.txt': 'fixed\n' });
+    const look = review(w, 'HEAD', '--after', id);
+    const open = JSON.stringify({ review: look.numbers[0], not_checked: [], findings: [], earlier: [{ n: 1, status: 'still open', why: '' }] });
+    const send = (report, ...before) => {
+      const path = join(temp(), 'agent.jsonl');
+      writeFileSync(path, [...before, { type: 'user', message: { content: look.briefs[0] } }].map((x) => JSON.stringify(x)).join('\n'));
+      const event = { hook_event_name: 'SubagentStop', cwd: w.repo, agent_id: `a${before.length}`, agent_type: 'reviewer', agent_transcript_path: path, last_assistant_message: report };
+      spawnSync('node', [MAIN, 'hook', 'agent-finished'], { input: JSON.stringify(event), encoding: 'utf8', env: w.env });
+    };
+    const text = `\`\`\`json\n${open}\n\`\`\``;
+    // An agent already at work on something else doesn't count.
+    send(text, { type: 'user', message: { content: 'look around' } }, { type: 'assistant', message: { content: 'ok' } });
+    const saved = () => readdirSync(join(w.repo, '.git/clud-bug')).filter((f) => f.includes('refused'));
+    const [kept] = saved();
+    const was = readFileSync(join(w.repo, '.git/clud-bug', kept), 'utf8');
+    answer(w, look.briefs[0], { earlier: [{ n: 1, status: 'fixed' }] });
+    for (let i = 0; i < 2; i++) send(text);
+    refuses(w, [`refused answer ${look.numbers[0]} `, `--after ${look.id}`]);
+    expect(saved()).toHaveLength(2);
+    expect(readFileSync(join(w.repo, '.git/clud-bug', kept), 'utf8')).toBe(was);
+  });
+
+  test.each([
+    ['that is refused', () => 'This BLOCKS landing: loses the order.', 'loses the order'],
+    ['that is readable', { findings: [late] }, 'loses the order'],
+  ])('is kept beside a damaged one: a later one %s', (_, more, what) => {
+    const w = world();
+    change(w);
+    const { briefs, numbers } = reviewed(w);
+    const file = join(w.repo, '.git/clud-bug', `${numbers[0]}.answer.json`);
+    writeFileSync(file, '{"number": "cb');
+    answer(w, briefs[0], more);
+    expect(readFileSync(file, 'utf8')).toBe('{"number": "cb');
+    // As the message about the damaged file says to.
+    rmSync(file);
+    refuses(w, [`refused answer ${numbers[0]} `, what]);
   });
 
   test('holds when it takes back that a blocking finding was fixed', () => {
@@ -1676,13 +1825,24 @@ describe('init where there is no dev', () => {
     git(w.repo, 'push', '-q', 'origin', '--delete', 'dev');
     git(w.repo, 'branch', '-qD', 'dev');
     commit(w.repo, { 'wip.txt': 'x\n' });
-    git(w.repo, 'remote', 'set-head', 'origin', 'main');
+    git(w.repo, 'push', '-q', 'origin', 'HEAD:trunk');
     const { stderr } = run(w, 'init');
     expect(stderr).toContain('clud-bug init --lands <branch>');
+    expect(stderr).not.toContain('HEAD');
     const [, command] = /Run: (git push .*?), or /.exec(stderr);
     expect(spawnSync('/bin/sh', ['-c', command], { cwd: w.repo, encoding: 'utf8' }).status, command).toBe(0);
     // The work here stays out of it.
     expect(devTip(w)).toBe(git(w.origin, 'rev-parse', 'main'));
     expect(run(w, 'init').status).toBe(0);
+  });
+
+  test('gives no command to push when origin names no default branch', () => {
+    const w = world({ settings: null });
+    git(w.repo, 'push', '-q', 'origin', '--delete', 'dev');
+    git(w.origin, 'symbolic-ref', 'HEAD', 'refs/heads/gone');
+    const { stderr, status } = run(w, 'init');
+    expect(status).toBe(1);
+    expect(stderr).toContain("Origin doesn't say which branch is its default, so make dev there yourself");
+    expect(stderr).not.toContain('git push');
   });
 });
