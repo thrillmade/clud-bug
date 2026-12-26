@@ -9,7 +9,7 @@ import { beforeCommand } from './guard.js';
 import { agentFinished } from './hook.js';
 import { land } from './land.js';
 import { type Brief, type Finding, listReviews, marker, nameOf, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
-import { diffArgs, REPAIRS, filesIn, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
+import { coverage, covers, diffArgs, fetch, REPAIRS, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
 const USAGE = `clud-bug checks that work was reviewed by another agent before it lands.
 
@@ -46,7 +46,8 @@ function format(b: Omit<Brief, 'text'>): string {
   return `End your report with 1 JSON block in this format, with nothing after it. An empty list means none. "not_checked" is for parts of the change you could not read or check, not tests to run elsewhere (say that in "sure").\n\`\`\`json\n{\n${example.join(',\n')}\n}\n\`\`\``;
 }
 
-function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFor: string): string {
+function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFor: string, lands: string, bases: string[]): string {
+  const list = (files: string[]) => files.map((f) => `- ${/[\x00-\x1f]/.test(f) ? JSON.stringify(f) : f}`);
   return [
     marker(b.number, repo),
     '',
@@ -54,7 +55,11 @@ function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFo
     `Start: ${b.start} (${startIs})`,
     `Diff: git -C ${quote(repo)} ${diffArgs(b.start, b.commit).join(' ')}`,
     'Files:',
-    ...b.files.map((f) => `- ${/[\x00-\x1f]/.test(f) ? JSON.stringify(f) : f}`),
+    ...list(b.files),
+    ...(b.landed.length
+      ? ['', `These files also changed on ${lands} in the meantime, and here they still differ from ${lands}. Check that what landed there isn't undone:`, ...list(b.landed),
+          ...bases.map((base) => `Diff against ${lands}: git -C ${quote(repo)} --literal-pathspecs ${diffArgs(base, b.commit, '--', ...b.landed.map(quote)).join(' ')}`)]
+      : []),
     '',
     `Look for: ${lookFor}`,
     ...(b.askReason ? ['', 'Also answer: does the change say why it was made?'] : []),
@@ -64,7 +69,9 @@ function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFo
       : []),
     '',
     format(b),
-  ].join('\n');
+  ].join('\n')
+    // Half an emoji can't be printed: it would reach the reviewer changed, and the brief wouldn't be whole.
+    .replace(/\p{Cs}/gu, (half) => `\\u${half.charCodeAt(0).toString(16)}`);
 }
 
 function review(argv: string[]): void {
@@ -78,11 +85,18 @@ function review(argv: string[]): void {
 
   const repo = topLevel();
   const commit = gitOut(repo, ['rev-parse', '--verify', '--end-of-options', `${name}^{commit}`]);
+  // `land` judges by what origin has now, so a brief made from an older copy of it wouldn't count.
+  if (git(repo, ['remote', 'get-url', 'origin']).ok) {
+    try {
+      fetch(repo);
+    } catch (e) {
+      console.error(`clud-bug: can't fetch, so this goes by the copy of origin here (${(e as Error).message})`);
+    }
+  }
   const settings = readSettings(repo, commit);
   if (settings.repairs) console.error(`clud-bug: ${REPAIRS(settings.lands)}`);
 
   const after = values.after === undefined ? null : reviewOf(values.after);
-  let start: string;
   let startIs: string;
   let earlier: Finding[] = [];
   let covered: string[] = [];
@@ -92,8 +106,8 @@ function review(argv: string[]): void {
     if (values.second !== undefined) throw new Error('a second look takes no --second');
     const before = readReview(repo, after);
     if (!before) throw new Error(`there is no review ${after} here`);
-    // One that wasn't reviewed, or looked at another line of commits, doesn't stand in the way.
-    const next = listReviews(repo).find((r) => r.after === after && r.result !== 'not reviewed' && isAncestor(repo, r.commit, commit))?.review;
+    // One that wasn't reviewed, looked at another line of commits, or no longer covers what it has to, doesn't stand in the way.
+    const next = listReviews(repo).find((r) => r.after === after && r.result !== 'not reviewed' && isAncestor(repo, r.commit, commit) && covers(r, coverage(repo, settings.ref, before.commit, r.commit)))?.review;
     if (next) throw new Error(`${after} already has a second look, ${next}. Take the next one after that: --after ${next}`);
     // One with a gap and a blocking finding can still be followed, or nothing could close the finding.
     if (before.result === 'not reviewed' && !before.findings.some((f) => f.blocks)) {
@@ -104,7 +118,6 @@ function review(argv: string[]): void {
     if (!git(repo, ['merge-base', '--is-ancestor', before.commit, commit]).ok) {
       throw new Error(`${commit} doesn't build on ${before.commit}, the commit ${after} reviewed; ask for a new review`);
     }
-    start = before.commit;
     startIs = `the commit reviewed as ${after}`;
     // Its own findings, then everything else still open in the change.
     const all = [...before.findings, ...openIn(repo, settings.ref, commit).open.map((o) => o.finding)];
@@ -113,16 +126,15 @@ function review(argv: string[]): void {
     for (said = look.reason; look.after; said ??= look.reason) look = readReview(repo, look.after)!;
     covered = readBrief(repo, `${after}-1`)!.risks;
   } else {
-    start = gitOut(repo, ['merge-base', settings.ref, commit]);
     startIs = `merge base with ${settings.ref.replace(/^refs\/(heads|remotes)\//, '')}`;
   }
 
-  const files = filesIn(repo, start, commit);
+  const { start, files, landed, bases } = coverage(repo, settings.ref, after && readReview(repo, after)!.commit, commit);
   // A look needs no changed file when it has earlier findings, since the fix may be in the commit already
   // reviewed, or when the commit is a new one.
-  if (!files.length && !(after && (earlier.length || commit !== start))) throw new Error(`nothing to review between ${start} and ${commit}`);
+  if (!files.length && !landed.length && !(after && (earlier.length || commit !== start))) throw new Error(`nothing to review between ${start} and ${commit}`);
 
-  const named = namedRisks(files, settings);
+  const named = namedRisks([...files, ...landed], settings);
   if (values.second !== undefined) {
     if (!oneLine(values.second)) throw new Error('--second needs the risk in words');
     named.push(oneLine(values.second));
@@ -141,17 +153,18 @@ function review(argv: string[]): void {
       commit,
       start,
       files,
+      landed,
       after,
-      askReason: n === 1 && (!said || said.status === 'missing') && needsReason(repo, gitOut(repo, ['merge-base', settings.ref, commit]), commit, settings),
+      askReason: n === 1 && (!said || said.status === 'missing') && needsReason(repo, bases, commit, settings),
       risks,
       earlier: n === 1 ? earlier : [],
     };
     const lookFor =
       n === 2 ? `${after ? 'at the fix only, and ' : ''}only this risk: ${risk}.`
-      : after && !files.length ? (earlier.length ? 'Nothing changed since the last look. Check each earlier finding against the commit.' : 'No file changed since the last look. Check the commit itself, such as its message.')
-      : after ? `at the fix only: ${FIRST}${covered.length ? ` Also this risk: ${covered.join('; ')}.` : ''}`
+      : after && !files.length && !landed.length ? (earlier.length ? 'Nothing changed since the last look. Check each earlier finding against the commit.' : 'No file changed since the last look. Check the commit itself, such as its message.')
+      : after ? `at the fix only${landed.length ? ', and at what changed on the landing branch' : ''}: ${FIRST}${covered.length ? ` Also this risk: ${covered.join('; ')}.` : ''}`
       : FIRST;
-    return { ...b, text: briefText(b, repo, startIs, lookFor) };
+    return { ...b, text: briefText(b, repo, startIs, lookFor, settings.lands, bases) };
   });
 
   // Only the last day's: each line starts with its time.

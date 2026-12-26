@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { type Brief, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readRefused, readReview, recordDir, reviewOf, type Saved, saysBlocks, write } from './record.js';
+import { type Answer, type Brief, Damaged, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readAnswer, readBrief, readRefused, readReview, recordDir, replace, reviewOf, type Saved, saysBlocks, write } from './record.js';
 import { type Call, wroteIn } from './wrote.js';
 
 interface Entry {
@@ -98,6 +98,7 @@ export function agentFinished(input: string): void {
     // The folder the brief names may be gone while its repository isn't.
     let brief: Brief | null = null;
     let at = repo;
+    let damaged: string | null = null;
     for (const folder of [repo, event.cwd]) {
       try {
         const d = recordDir(folder);
@@ -108,12 +109,13 @@ export function agentFinished(input: string): void {
           at = folder;
           break;
         }
-      } catch {
-        // Not a repository.
+      } catch (e) {
+        // Anything else: not a repository.
+        if (e instanceof Damaged) damaged = e.message;
       }
     }
     if (!brief || !dir) {
-      lines.push([dir ?? homeDir(), `an answer for ${number} was not saved: no such brief in ${repo}`]);
+      lines.push([dir ?? homeDir(), `an answer for ${number} was not saved: ${damaged ?? `no such brief in ${repo}`}`]);
       return;
     }
 
@@ -161,10 +163,22 @@ export function agentFinished(input: string): void {
       saved.refused = (e as Error).message;
     }
 
-    const path = `${dir}/${number}.answer.json`;
     if (saved.answer && write(dir, `${number}.answer.json`, saved)) return;
+    const holding = (a: Answer) => a.findings.some((f) => f.blocks) || a.earlier.some((e, i) => e.status === 'still open' && brief.earlier[i]!.blocks);
+    let first: Answer | undefined;
+    try {
+      first = readAnswer(at, number)?.answer;
+    } catch (e) {
+      if (!(e instanceof Damaged)) throw e;
+      // What the damaged one said can't be compared, so this one is kept beside it.
+      if (saved.answer) {
+        if (holding(saved.answer)) saved.holds = true;
+        delete saved.answer;
+        saved.refused = 'it already has one, which is damaged';
+      }
+    }
     // A refused one that says something blocks is saved below, beside the readable answer.
-    if (existsSync(path) && (saved.answer || !saysBlocks(report ?? ''))) {
+    if (first && (saved.answer || !saysBlocks(report ?? ''))) {
       // Only a second, different answer is worth a line. Talk after a saved one is not.
       let other = saved.answer;
       try {
@@ -172,17 +186,25 @@ export function agentFinished(input: string): void {
       } catch {
         return;
       }
-      if (other && !isDeepStrictEqual(other, (JSON.parse(readFileSync(path, 'utf8')) as Saved).answer)) {
+      if (!other || isDeepStrictEqual(other, first)) return;
+      if (!holding(other)) {
         lines.push([dir, `a later answer for ${number} was not saved: it already has one, which is never replaced`]);
+        return;
       }
-      return;
+      delete saved.answer;
+      saved.holds = true;
+      saved.refused = 'it already has one, but this one says something blocks, so it holds the landing too';
     }
     // Each refused answer is its own file, and none is ever replaced: any of them may hold a finding.
-    const first = `${number}.refused.json`;
-    if (!write(dir, first, saved) && readRefused(`${dir}/${first}`)?.report !== report) {
-      write(dir, `${number}.${hashOf(report ?? '')}.refused.json`, saved);
+    const hash = hashOf(report ?? '');
+    for (const name of [number, `${number}.${hash}`, `${number}.${hash}holds`]) {
+      if (write(dir, `${name}.refused.json`, saved)) break;
+      const there = readRefused(`${dir}/${name}.refused.json`);
+      // The same text saved before it counted as holding doesn't hold by itself.
+      if (there && there.report === report && (there.holds || !saved.holds)) break;
     }
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
+    replace(dir, `${number}.why.json`, saved.refused);
   } catch (e) {
     // A hook never stops the chat.
     lines.push([dir ?? homeDir(), `an answer could not be saved: ${(e as Error).message}`]);

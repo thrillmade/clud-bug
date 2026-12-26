@@ -484,10 +484,10 @@ describe('the hooks as the page gives them', () => {
   const installed = () => shim(`exec '${process.execPath}' '${MAIN}' "$@"`);
   const missing = '/usr/bin:/bin';
 
-  test('are set to block on a timeout, for Bash and the merge tools', () => {
+  test('are set to block on a timeout, for every tool that runs a command and the merge tools', () => {
     const [{ matcher, hooks: [hook] }] = hooks().PreToolUse;
     expect(hook).toMatchObject({ type: 'command', timeout: 30, onFailure: 'block' });
-    for (const tool of ['Bash', 'mcp__github__merge_pull_request']) expect(tool).toMatch(new RegExp(`^(${matcher})$`));
+    for (const tool of ['Bash', 'Monitor', 'mcp__github__merge_pull_request']) expect(tool).toMatch(new RegExp(`^(${matcher})$`));
     expect(hooks().SubagentStop[0].hooks[0].onFailure).toBeUndefined();
   });
 
@@ -543,6 +543,176 @@ describe('the hook', () => {
     commit(w.repo, { [SETTINGS]: '{ nope' });
     git(w.repo, 'push', '-q', 'origin', 'dev');
     refuses(w, 'git push origin dev', "can't read .claude/skills/.clud-bug.json on dev");
+  });
+});
+
+describe('a branch named with no colon', () => {
+  /** Whether git itself, asked without moving anything, would send `args` to dev. */
+  const really = (w, args) => {
+    const r = spawnSync('git', ['-C', w.repo, 'push', '--dry-run', '--porcelain', ...args.split(' ')], { encoding: 'utf8', env: w.env });
+    return /:refs\/heads\/dev\t/.test(r.stdout);
+  };
+  const asks = (w, args) => {
+    const r = hook(w, `git push ${args}`);
+    expect(r.stderr).toMatch(r.status ? /this push moves dev/ : /^$/);
+    return r.status === 2;
+  };
+  const FORMS = ['origin work', 'origin heads/work', 'origin refs/heads/work', '-u origin work', 'origin +work', 'origin HEAD', 'origin @', 'origin work:work', 'origin plain', 'origin dev', 'origin +dev', 'origin --delete work',
+    '-d origin dev', '-fd origin dev', '-df origin dev', '--del origin dev', '-d origin work', '-fd origin work', '--del origin work', '--dele origin dev',
+    '-fo x origin dev', '-fox origin dev', '--push x origin dev', '-- origin dev', '--delete --no-delete origin work'];
+  const tracking = () => {
+    const w = world();
+    git(w.origin, 'config', 'receive.advertisePushOptions', 'true');
+    git(w.repo, 'branch', '-q', '--no-track', 'plain');
+    git(w.repo, 'checkout', '-q', 'dev');
+    commit(w.repo, { 'd.txt': 'd\n' });
+    git(w.repo, 'checkout', '-qb', 'work', 'origin/dev');
+    commit(w.repo, { 'w.txt': 'w\n' });
+    return w;
+  };
+
+  test.each(['nothing', 'current', 'upstream', 'tracking', 'simple', 'matching'])('goes where git sends it under push.default=%s', (how) => {
+    const w = tracking();
+    git(w.repo, 'config', 'push.default', how);
+    const git_ = FORMS.map((f) => [f, really(w, f)]);
+    expect(git_[0][1]).toBe(how === 'upstream' || how === 'tracking');
+    expect(FORMS.map((f) => [f, asks(w, f)])).toEqual(git_);
+  });
+
+  test('that is only a dry run goes nowhere, however it is written', () => {
+    for (const flag of ['-n', '-fn', '-nf', '--dry']) passes(on, `git push ${flag} origin dev`);
+    for (const flag of ['--dry-run --no-dry-run', '-on', '-o -n', '-$n']) refuses(on, `git push ${flag} origin dev`, 'this push moves dev');
+  });
+
+  test('goes by its own name where its upstream is not 1 branch', () => {
+    const w = tracking();
+    git(w.repo, 'config', 'push.default', 'upstream');
+    commit(w.repo, {});
+    git(w.repo, 'branch', '-qf', 'dev', 'work');
+    const both = () => [really(w, 'origin dev'), asks(w, 'origin dev')];
+    git(w.repo, 'config', 'branch.dev.merge', 'refs/heads/feat');
+    expect(both()).toEqual([false, false]);
+    git(w.repo, 'config', '--add', 'branch.dev.merge', 'refs/heads/plain');
+    expect(both()).toEqual([true, true]);
+    git(w.repo, 'config', '--unset-all', 'branch.dev.merge');
+    git(w.repo, 'config', 'branch.dev.merge', 'refs/heads/feat');
+    git(w.repo, 'config', '--unset', 'branch.dev.remote');
+    expect(both()).toEqual([true, true]);
+  });
+
+  test.each([
+    ['refs/heads/work:refs/heads/dev', true],
+    ['+refs/heads/wor*:refs/heads/de*', false],
+    ['refs/heads/w*k:refs/heads/d*v', false],
+    ['refs/heads/*:refs/heads/x/*', false],
+    ['work:dev', false],
+  ])('goes where git sends it under remote.origin.push=%s', (spec, moves) => {
+    const w = tracking();
+    git(w.repo, 'config', 'remote.origin.push', spec);
+    const git_ = FORMS.map((f) => [f, really(w, f)]);
+    expect(git_[0][1]).toBe(moves);
+    expect(FORMS.map((f) => [f, asks(w, f)])).toEqual(git_);
+  });
+});
+
+describe('a clone that does not know the project is switched on', () => {
+  const calls = (w) => JSON.parse(readFileSync(w.state, 'utf8')).calls.length;
+  /** A clone whose origin is `address`, as the hook sees it. `how` is passed to git clone. */
+  function clone(w, address = 'https://github.com/acme/widget.git', ...how) {
+    const repo = join(temp(), 'second');
+    spawnSync('git', ['clone', '-q', ...how, `file://${w.origin}`, repo]);
+    git(repo, 'remote', 'set-url', 'origin', address);
+    setGh(w, (s) => (s.calls = []));
+    return { ...w, repo };
+  }
+  const shallow = (w, address) => clone(w, address, '--depth', '1');
+  /** Cloned while dev was there and the settings file wasn't. */
+  function stale() {
+    const w = world({ settings: null });
+    const old = clone(w);
+    git(w.repo, 'checkout', '-q', 'dev');
+    commit(w.repo, { [SETTINGS]: JSON.stringify({ lands: 'dev', since: w.since }) });
+    git(w.repo, 'push', '-q', 'origin', 'dev');
+    return old;
+  }
+
+  test.each([['shallow', () => shallow(on)], ['with 1 branch', () => clone(on, undefined, '--single-branch')], ['not fetched since', stale]])('is told by GitHub: %s', (_, make) => {
+    const w = make();
+    for (const command of ['gh pr merge 7', 'gh pr merge 7 -R acme/widget']) refuses(w, command, 'use `clud-bug land 7`');
+    for (const command of ['git push origin HEAD:dev', 'git push https://github.com/acme/widget dev', 'git push origin feat dev']) refuses(w, command, 'this push moves dev');
+  });
+
+  test.each(['git@github.com:acme/widget.git', 'ssh://git@ssh.github.com:443/acme/widget.git', 'git@github-work:acme/widget'])('asks by the address %s', (address) => {
+    refuses(shallow(on, address), 'git push origin HEAD:dev', 'this push moves dev');
+  });
+
+  test('asks for nothing else', () => {
+    const w = shallow(on);
+    for (const command of ['git push', 'git push origin feat', 'git push -u origin HEAD', 'git push origin "$B"', 'git push --all', 'git push --tags', 'git push origin HEAD:staging', 'git merge dev']) passes(w, command);
+    expect(calls(w)).toBe(0);
+  });
+
+  test('passes where GitHub says it is not switched on', () => {
+    const w = shallow(off);
+    for (const command of ['gh pr merge 7', 'git push origin HEAD:dev']) passes(w, command);
+    expect(calls(w)).toBeGreaterThan(0);
+  });
+
+  test('passes what GitHub cannot be asked about, bar a merge in another repository', () => {
+    const w = shallow(world());
+    setGh(w, (s) => (s.down = true));
+    passes(w, 'git push origin HEAD:dev');
+    passes(w, 'gh pr merge 7');
+    refuses(w, 'gh pr merge 7 -R other/on', "can't ask GitHub whether other/on is switched on");
+  });
+
+  test('gives GitHub well under the 30 seconds of the hook, however many questions there are', () => {
+    const w = shallow(off);
+    const bin = temp();
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexec sleep 9\n');
+    chmodSync(join(bin, 'gh'), 0o755);
+    const slow = { ...w, env: { ...w.env, PATH: `${bin}:${w.env.PATH}` } };
+    const start = Date.now();
+    passes(slow, 'gh pr merge 7; gh pr merge 8; gh pr merge 9; git push origin HEAD:dev');
+    expect(Date.now() - start).toBeLessThan(25_000);
+  });
+
+  test.each([
+    ['{"lands": "dev", "since": "abc",}', 'refuses'],
+    ['["since"]', 'refuses'],
+    ['{"strictMode": true,}', 'passes'],
+    ['null', 'passes'],
+  ])('reads a settings file on GitHub that is no JSON object, %s, and %s', (text, how) => {
+    const from = world({ settings: null });
+    git(from.repo, 'checkout', '-q', 'dev');
+    commit(from.repo, { [SETTINGS]: text });
+    git(from.repo, 'push', '-q', 'origin', 'dev');
+    const w = shallow(from);
+    for (const command of ['gh pr merge 7', 'gh pr merge 7 -R acme/widget', 'git push origin HEAD:dev']) {
+      if (how === 'passes') passes(w, command);
+      else refuses(w, command, `clud-bug: can't tell whether acme/widget is switched on: ${SETTINGS} on dev is not a JSON object`);
+    }
+  });
+
+  test('knows a push that moves every branch, dev here or not', () => {
+    const w = shallow(on);
+    const all = ['--mirror origin', "--prune origin 'refs/heads/*'", "--prune origin 'refs/heads/*:refs/heads/*'", '--prune --all origin', '--prune origin :', "origin 'refs/heads/my/*:refs/heads/*'"];
+    for (const c of [...all, "origin '+refs/heads/*'"]) {
+      refuses(w, `git push ${c}`, 'this push moves dev');
+      refuses(on, `git push ${c}`, 'this push moves dev');
+    }
+    for (const c of ['--all origin', '--prune origin feat', "origin 'refs/heads/my/*:refs/heads/x/*'"]) passes(w, `git push ${c}`);
+    git(w.repo, 'config', 'remote.origin.mirror', 'true');
+    for (const c of ['', 'origin']) refuses(w, `git push ${c}`, 'this push moves dev');
+    const knows = world();
+    git(knows.repo, 'config', 'remote.origin.mirror', 'yes');
+    refuses(knows, 'git push', 'this push moves dev');
+  });
+
+  test.each(['https://gitlab.com/acme/widget.git', '/srv/github/acme/widget.git'])('asks nothing about a push to %s', (address) => {
+    const w = shallow(on, address);
+    passes(w, 'git push origin HEAD:dev');
+    expect(calls(w)).toBe(0);
   });
 });
 
