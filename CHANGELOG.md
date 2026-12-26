@@ -4,7 +4,7 @@ All notable changes to clud-bug. Format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
-## [2.0.0] — not yet published
+## [2.0.0] — 2026-12-25
 
 clud-bug is now a small tool that runs on your machine, inside Claude Code. It checks that work landing on a shared branch was reviewed by an agent that didn't build it. It has 4 commands: `review`, `land`, `check`, and `init`. See [the review record](docs/review-record.md).
 
