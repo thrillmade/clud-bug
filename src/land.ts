@@ -2,8 +2,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { type Finding, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
-import { filesIn, git, gitOut, GitStopped, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
+import { Damaged, type Finding, listReviews, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
+import { coverage, covers, fetch, git, gitOut, GitStopped, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
 
 interface Check {
   name?: string;
@@ -17,6 +17,9 @@ interface PullRequest {
   number: number;
   state: string;
   baseRefName: string;
+  headRefName: string;
+  /** The branch is in a fork. */
+  isCrossRepository: boolean;
   headRefOid: string;
   mergeCommit: { oid: string } | null;
   statusCheckRollup: Check[] | null;
@@ -33,12 +36,14 @@ interface Refusal {
 
 const gh = (args: string[]) => spawnSync('gh', args, { encoding: 'utf8', timeout: 120_000 });
 function view(name: string): PullRequest {
-  const r = gh(['pr', 'view', name, '--json', 'number,state,baseRefName,headRefOid,mergeCommit,statusCheckRollup']);
+  const r = gh(['pr', 'view', name, '--json', 'number,state,baseRefName,headRefName,isCrossRepository,headRefOid,mergeCommit,statusCheckRollup']);
   if (r.status !== 0) throw new Error(`gh pr view ${name}: ${r.stderr?.trim() || r.error?.message}`);
   return JSON.parse(r.stdout) as PullRequest;
 }
 const short = (sha: string) => sha.slice(0, 10);
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+// The next step names a commit, not HEAD: the person may be on another branch.
+const inPlace = (head: string) => `Name the new commit in place of ${short(head)}:`;
 const at = (f: Finding) => `${f.file}${f.line === null ? '' : `:${f.line}`} ${f.breaks.replace(/\s+/g, ' ')}`;
 
 /** The commit a clean merge of the landing branch was made on top of, else null. */
@@ -48,6 +53,14 @@ function beforeCleanMerge(repo: string, commit: string, base: string): string | 
   const other = isAncestor(repo, b, base) ? a : isAncestor(repo, a, base) ? b : null;
   const made = git(repo, ['merge-tree', '--write-tree', a, b]);
   return made.ok && made.out.split('\n')[0] === gitOut(repo, ['rev-parse', `${commit}^{tree}`]) ? other : null;
+}
+
+/** The newest reviewed commit here that builds on `head` and isn't on any of origin's branches. */
+function neverPushed(repo: string, head: string): Review | undefined {
+  const reviews = listReviews(repo).filter((r) => r.result !== 'not reviewed');
+  if (!reviews.length) return undefined;
+  const newer = gitOut(repo, ['rev-list', '--topo-order', '--ignore-missing', `--ancestry-path=${head}`, ...reviews.map((r) => r.commit), '--not', head, '--remotes=origin']);
+  return newer.split('\n').flatMap((commit) => reviews.find((r) => r.commit === commit) ?? [])[0];
 }
 
 /** What is wrong with a review and the looks before it, the reason included. `chain` comes back newest first. */
@@ -62,8 +75,10 @@ function judge(repo: string, review: Review, head: string, base: string, setting
     }
     chain.push((r = before));
   }
+  const nows = chain.map((r, i) => coverage(repo, base, chain[i + 1]?.commit ?? null, r.commit));
   for (const [i, r] of chain.entries()) {
     const before = chain[i + 1];
+    const { files, landed } = nows[i]!;
     // A second look that wasn't reviewed is asked for again; anything else wrong takes a fresh review.
     const again =
       i > 0 ? `clud-bug review ${head}`
@@ -76,13 +91,13 @@ function judge(repo: string, review: Review, head: string, base: string, setting
     if (new Set(agents).size < agents.length) {
       refusals.push({ what: `the same agent answered as both Beetle and Wasp for review ${r.review}`, next: again, then: 'give each brief its own agent' });
     }
-    const start = before ? before.commit : gitOut(repo, ['merge-base', base, r.commit]);
-    const files = filesIn(repo, start, r.commit);
-    if (r.start !== start || JSON.stringify(r.files) !== JSON.stringify(files)) {
-      refusals.push({ what: `the files review ${r.review} covered don't match the change now`, next: again });
+    if (!covers(r, nows[i]!)) {
+      // The look before it still stands, so 1 more after that one is enough.
+      const look = before && before.result !== 'not reviewed' ? `clud-bug review ${i > 0 ? head : r.commit} --after ${before.review}` : again;
+      refusals.push({ what: `the files review ${r.review} covered don't match the change now`, next: look });
     }
     const covered = before ? (readBrief(repo, `${before.review}-1`)?.risks ?? []) : [];
-    const risks = namedRisks(files, settings).filter((risk) => !covered.includes(risk));
+    const risks = namedRisks([...files, ...landed], settings).filter((risk) => !covered.includes(risk));
     const two = before ? risks.length > 0 : risks.length > 0 || !settings.since;
     if (two && r.reviewers.length < 2) {
       refusals.push({
@@ -93,15 +108,15 @@ function judge(repo: string, review: Review, head: string, base: string, setting
     }
   }
   const latest = chain[0]!;
-  if (needsReason(repo, gitOut(repo, ['merge-base', base, latest.commit]), latest.commit, settings)) {
+  if (needsReason(repo, nows[0]!.bases, latest.commit, settings)) {
     const said = chain.find((r) => r.reason)?.reason;
     if (!said) {
       refusals.push({ what: 'the change needs a reason and no reviewer was asked for one', next: `clud-bug review ${head}` });
     } else if (said.status === 'missing') {
       refusals.push({
         what: "the change doesn't say why it was made",
-        first: 'Add a file in docs/decisions-branches/ and commit.',
-        next: `clud-bug review HEAD --after ${latest.review}`,
+        first: `Add a file in docs/decisions-branches/ and commit. ${inPlace(head)}`,
+        next: `clud-bug review ${head} --after ${latest.review}`,
       });
     }
   }
@@ -120,14 +135,15 @@ interface Verdict {
 /** Everything about the change and its review, against `base`: the landing branch as it was before this work. */
 function verdict(repo: string, base: string, head: string, settings: Settings, owner: string | undefined, rerun: string): Verdict {
   const none: Verdict = { refusals: [], chain: null, open: [], letThrough: [] };
-  if (!filesIn(repo, gitOut(repo, ['merge-base', base, head]), head).length) return none;
+  const { files, landed } = coverage(repo, base, null, head);
+  if (!files.length && !landed.length) return none;
 
   const { reviews, open } = openIn(repo, base, head);
   const blocking = open.filter((o) => o.finding.blocks);
   const stillOpen: Refusal[] = owner ? [] : blocking.map((o) => ({
     what: `blocking finding still open: ${at(o.finding)}`,
-    first: `Fix it and commit, or if the owner says so, run ${rerun} with --owner "<their words>".`,
-    next: `clud-bug review HEAD --after ${o.review}`,
+    first: `Fix it and commit, or if the owner says so, run ${rerun} with --owner "<their words>". ${inPlace(head)}`,
+    next: `clud-bug review ${head} --after ${o.review}`,
   }));
   const letThrough = owner ? blocking.map((o) => o.finding) : [];
 
@@ -193,11 +209,6 @@ function writeNotes(repo: string, chain: Review[], merged: string, owner: string
   }
 }
 
-function fetch(repo: string, ...what: string[]): void {
-  const r = git(repo, ['fetch', '--quiet', ...what]);
-  if (!r.ok) throw new Error(`git fetch: ${r.err}`);
-}
-
 /** What the hook couldn't save about these reviews, such as a later, different answer. */
 function showProblems(repo: string, chain: Review[]): void {
   for (const line of problems(repo).filter((l) => chain.some((r) => l.includes(r.review)))) console.error(`clud-bug: ${line}`);
@@ -221,10 +232,10 @@ export function land(argv: string[]): void {
   const owner = values.owner?.trim() || undefined;
 
   const repo = topLevel();
-  fetch(repo, '--prune', 'origin');
+  fetch(repo);
   const pr = view(name);
   const { number, headRefOid: head, baseRefName: branch } = pr;
-  if (!git(repo, ['cat-file', '-e', `${head}^{commit}`]).ok) fetch(repo, 'origin', `refs/pull/${number}/head`);
+  if (!git(repo, ['cat-file', '-e', `${head}^{commit}`]).ok) fetch(repo, `refs/pull/${number}/head`);
 
   const flags = [
     ...(values.merge ? ['--merge'] : []),
@@ -251,6 +262,9 @@ export function land(argv: string[]): void {
 
   const refusals: Refusal[] = [];
   let v: Verdict | null = null;
+  let base = head;
+  const newer = neverPushed(repo, head);
+  const ahead = newer && `commit ${short(newer.commit)}, which builds on this one, was reviewed as ${newer.review} but isn't on GitHub`;
   /** The landing branch this repository's settings name, as far as they can say. */
   const lands = () => {
     try {
@@ -264,16 +278,17 @@ export function land(argv: string[]): void {
     const named = branch === 'dev' ? namedBesideDev(repo, head) : undefined;
     if (named) refusals.push({ what: `it goes into dev, but ${named} is the landing branch`, next: `gh pr edit ${number} --base ${named}` });
     if (settings.repairs) console.log(REPAIRS(branch));
-    const base = gitOut(repo, ['rev-parse', settings.ref]);
-    const wrong = filesIn(repo, gitOut(repo, ['merge-base', base, head]), head).includes(SETTINGS_PATH) ? wrongSettings(repo, branch, head) : null;
+    base = gitOut(repo, ['rev-parse', settings.ref]);
+    const { files, landed } = coverage(repo, base, null, head);
+    const wrong = [...files, ...landed].includes(SETTINGS_PATH) ? wrongSettings(repo, branch, head) : null;
     if (wrong) {
-      refusals.push({ what: `the change to ${SETTINGS_PATH} can't land: ${wrong}`, first: 'Fix the file and commit.', next: `clud-bug review HEAD` });
+      refusals.push({ what: `the change to ${SETTINGS_PATH} can't land: ${wrong}`, first: `Fix the file and commit. ${inPlace(head)}`, next: `clud-bug review ${head}` });
     }
     v = verdict(repo, base, head, settings, owner, rerun);
     refusals.push(...v.refusals);
   } catch (e) {
-    // Git stopping says nothing about the branch.
-    if (e instanceof GitStopped) throw e;
+    // Git stopping, or a damaged file, says nothing about the branch.
+    if (e instanceof GitStopped || e instanceof Damaged) throw e;
     refusals.push({
       what: `it goes into ${branch}, which can't be landed into (${(e as Error).message})`,
       next: `gh pr edit ${number} --base ${lands()}`,
@@ -282,6 +297,18 @@ export function land(argv: string[]): void {
   // With nothing else in the way, it is worth waiting for checks that haven't shown up.
   const checks = refusals.length ? (pr.statusCheckRollup ?? []) : checksOn(pr);
   refusals.push(...checkRefusals(checks, number, rerun));
+  const held = newer ? openIn(repo, base, newer.commit).open.filter((o) => o.finding.blocks) : [];
+  const holds = held.length ? `, and a blocking finding is still open there: ${held.map((o) => at(o.finding)).join('; ')}` : '';
+  if (newer && refusals.length) {
+    refusals.unshift(holds
+      ? { what: ahead! + holds, first: `If it belongs to this pull request, fix that before you push it. ${inPlace(newer.commit)}`, next: `clud-bug review ${newer.commit} --after ${held[0]!.review}` }
+      : {
+        what: ahead!,
+        first: `If it belongs to this pull request, push it first. Everything below is about ${short(head)}, without it.`,
+        next: `git push ${pr.isCrossRepository ? "<the fork's remote>" : 'origin'} ${quote(`${newer.commit}:refs/heads/${pr.headRefName}`)}`,
+        then: `run ${rerun}`,
+      });
+  }
   if (v?.chain) showProblems(repo, v.chain);
   if (refusals.length || !v) refuse(number, refusals);
   if (!checks.length) console.log('GitHub ran no checks on this commit.');
@@ -306,12 +333,13 @@ export function land(argv: string[]): void {
   if (v.chain) {
     // The landed commit is GitHub's; bring it here before noting it. A failure shows up in the note.
     try {
-      git(repo, ['fetch', '--quiet', 'origin']);
+      fetch(repo);
     } catch (e) {
       console.error(`clud-bug: ${(e as Error).message}`);
     }
     note(v.chain, merged, v.letThrough);
   } else console.log('It changes no files, so it needed no review.');
+  if (ahead) console.log(`Left out of this merge: ${ahead}${holds}.`);
   const rest = [...new Map(v.open.filter((f) => !f.blocks).map((f) => [JSON.stringify(f), f])).values()];
   if (rest.length) console.log(`File these:\n${rest.map((f) => `- ${at(f)}`).join('\n')}`);
 }

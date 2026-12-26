@@ -10,6 +10,8 @@ import { SETTINGS_PATH, switchedOn } from './repo.js';
 import { commands, program, type Word } from './shell.js';
 
 class Refused extends Error {}
+/** GitHub gave no answer. */
+class Unasked extends Refused {}
 const refuseMerge = (number?: string) => new Refused(`use \`clud-bug land ${number ?? '<number>'}\``);
 const spellOut = (what: string) => new Refused(`can't tell ${what}; write it out, without a variable`);
 const literal = (text: string): Word => ({ text, dynamic: false });
@@ -29,22 +31,64 @@ const landingIn = (dir: string) => (ask(dir, 'rev-parse', '--git-dir') === null 
 const slug = (address: string) =>
   /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(address.replace(/\/pull\/\d+.*$/, ''))?.[1]?.toLowerCase() ?? null;
 
+/** When the questions for 1 command have to be over. The hook has 30 seconds in all, and git needs some of them. */
+let askUntil = 0;
+
 /** The settings file on GitHub, null when there is none. */
 function onGitHub(repo: string, branch: string | null): Record<string, unknown> | null {
   const path = `repos/${repo}/contents/${SETTINGS_PATH}${branch ? `?ref=${branch}` : ''}`;
-  const r = spawnSync('gh', ['api', path, '-H', 'Accept: application/vnd.github.raw+json'], { encoding: 'utf8', timeout: 10_000 });
-  if (r.status === 0) return JSON.parse(r.stdout);
-  if (r.stderr?.includes('HTTP 404')) return null;
-  throw new Refused(`can't ask GitHub whether ${repo} is switched on (${r.stderr?.trim() || r.error?.message})`);
+  const left = askUntil - Date.now();
+  const r = left > 0 ? spawnSync('gh', ['api', path, '-H', 'Accept: application/vnd.github.raw+json'], { encoding: 'utf8', timeout: left }) : null;
+  if (r?.status !== 0) {
+    if (r?.stderr?.includes('HTTP 404')) return null;
+    throw new Unasked(`can't ask GitHub whether ${repo} is switched on (${r?.stderr?.trim() || r?.error?.message || 'no time left'})`);
+  }
+  try {
+    const file = JSON.parse(r.stdout);
+    if (file && typeof file === 'object' && !Array.isArray(file)) return file;
+  } catch {
+    // Judged below.
+  }
+  if (!r.stdout.includes('since')) return null;
+  throw new Refused(`can't tell whether ${repo} is switched on: ${SETTINGS_PATH} on ${branch ?? 'its default branch'} is not a JSON object`);
+}
+
+function landsAtGitHub(repo: string, branch: string): boolean {
+  const file = onGitHub(repo, branch);
+  return !!file?.['since'] && (file['lands'] ?? 'dev') === branch;
 }
 
 /** Looks at `dev`, and at the branch the default branch's settings name. */
 function switchedOnAtGitHub(repo: string): boolean {
   const named = onGitHub(repo, null)?.['lands'];
-  return [...new Set(['dev', typeof named === 'string' ? named : 'dev'])].some((branch) => {
-    const file = onGitHub(repo, branch);
-    return !!file?.['since'] && (file['lands'] ?? 'dev') === branch;
-  });
+  return [...new Set(['dev', typeof named === 'string' ? named : 'dev'])].some((branch) => landsAtGitHub(repo, branch));
+}
+
+const originOf = (dir: string) => ask(dir, 'remote', 'get-url', 'origin');
+
+/** GitHub's answer about a clone where nothing says switched on. When it can't be asked, nothing does. */
+function saysSo(answer: () => boolean): boolean {
+  try {
+    return answer();
+  } catch (e) {
+    if (e instanceof Unasked) return false;
+    throw e;
+  }
+}
+
+/** Whether merges in `dir` go through `land`. A clone that hasn't fetched since the switch-on can't say, so GitHub does. */
+function guardsMerges(dir: string): boolean {
+  if (landingIn(dir).length) return true;
+  const repo = slug(originOf(dir) ?? '');
+  return !!repo && saysSo(() => switchedOnAtGitHub(repo));
+}
+
+/** The same for a push to `dev`. Where GitHub isn't the host, or can't be asked, nothing says so. */
+function guardsDev(dir: string): boolean {
+  const address = originOf(dir) ?? '';
+  // The host, by its own name or by one in the ssh settings, such as `github-work`.
+  if (!/^(\w+:\/\/)?([^@/]*@)?[^/:]*github[^/:]*[/:]/i.test(address)) return false;
+  return saysSo(() => landsAtGitHub(slug(address)!, 'dev'));
 }
 
 /** A folder that isn't there yet is judged by the repository the line started in. */
@@ -56,15 +100,13 @@ function merge(line: Line, other: Word | null, number?: string): void {
   if (other) {
     const wanted = other.dynamic ? null : slug(other.text);
     if (!wanted) throw spellOut('which repository is merged');
-    const origin = dir === null ? null : ask(dir, 'remote', 'get-url', 'origin');
+    const origin = dir === null ? null : originOf(dir);
     if (!origin || slug(origin) !== wanted) {
       if (switchedOnAtGitHub(wanted)) throw refuseMerge(number);
       return;
     }
   }
-  if (dir !== null) {
-    if (landingIn(dir).length) throw refuseMerge(number);
-  } else if (landingIn(line.start).length) throw spellOut('which folder this runs in');
+  if (guardsMerges(dir ?? line.start)) throw dir === null ? spellOut('which folder this runs in') : refuseMerge(number);
 }
 
 interface Line {
@@ -158,17 +200,48 @@ const path = (from: string | null, to: Word) =>
 const branchIn = (line: Line, dir: string) =>
   line.branch.has(dir) ? line.branch.get(dir)! : existsSync(dir) ? ask(dir, 'symbolic-ref', '--short', '-q', 'HEAD') : null;
 
-function push(line: Line, dir: string | null, args: Word[]): void {
-  const flags: string[] = [];
+// What `git push` takes. The first list's flags take a value, joined with `=` or as the next word.
+const VALUED = ['push-option', 'receive-pack', 'exec', 'recurse-submodules', 'repo'];
+const PLAIN = [
+  'all', 'atomic', 'branches', 'delete', 'dry-run', 'follow-tags', 'force', 'force-if-includes', 'force-with-lease', 'ipv4', 'ipv6',
+  'mirror', 'porcelain', 'progress', 'prune', 'quiet', 'set-upstream', 'signed', 'tags', 'thin', 'verbose', 'verify',
+];
+const LONG = [...VALUED, ...PLAIN].flatMap((f) => [f, `no-${f}`]);
+const SHORT: Record<string, string> = { d: 'delete', n: 'dry-run', o: 'push-option' };
+
+/** The flags of a push by their long names, and the other words. As git does: short ones may run together, and a long one may be cut short. */
+function pushFlags(args: Word[]): { flags: Set<string>; rest: Word[] } {
+  const flags = new Set<string>();
   const rest: Word[] = [];
   for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (['-o', '--push-option', '--receive-pack', '--exec', '--recurse-submodules'].includes(a.text)) i++;
-    else if (a.text === '--repo') rest.unshift(args[++i] ?? literal('origin'));
-    else if (a.text.startsWith('-')) flags.push(a.text);
-    else rest.push(a);
+    const { text } = args[i]!;
+    if (text === '--') {
+      rest.push(...args.slice(i + 1));
+      break;
+    }
+    if (text.startsWith('--')) {
+      const [given, value] = text.slice(2).split('=');
+      const like = LONG.filter((f) => f.startsWith(given!));
+      const name = like.includes(given!) ? given! : like.length === 1 ? like[0]! : '';
+      if (name.startsWith('no-')) flags.delete(name.slice(3));
+      else flags.add(name);
+      if (!VALUED.includes(name) || value !== undefined) continue;
+      i++;
+      if (name === 'repo') rest.unshift(args[i] ?? literal('origin'));
+    } else if (/^-./.test(text)) {
+      const [run, value] = text.slice(1).split(/(?<=^[^o]*o)/);
+      // What a variable adds isn't known.
+      for (const letter of run!.split(/[$`]/)[0]!) flags.add(SHORT[letter] ?? letter);
+      // `-o` takes the rest of the word, or else the next one.
+      if (run!.endsWith('o') && !value) i++;
+    } else rest.push(args[i]!);
   }
-  if (flags.includes('--dry-run') || flags.includes('-n')) return;
+  return { flags, rest };
+}
+
+function push(line: Line, dir: string | null, args: Word[]): void {
+  const { flags, rest } = pushFlags(args);
+  if (flags.has('dry-run')) return;
   if (dir === null) {
     if (landingIn(line.start).length) throw spellOut('which folder this pushes from');
     return;
@@ -177,11 +250,22 @@ function push(line: Line, dir: string | null, args: Word[]): void {
   // Whether this push can't say which branch it is on: not merely detached.
   const unsure = current === null && (line.branch.has(dir) || !existsSync(dir));
   dir = there(line, dir);
-  const landing = landingIn(dir);
-  if (!landing.length) return;
+  const known = landingIn(dir);
+  // Where nothing here says switched on, only a push to `dev` matters, and GitHub is asked about that one.
+  const landing = known.length ? known : ['dev'];
+  const unclear = (what: string) => {
+    if (known.length) throw spellOut(what);
+  };
+  const moves = () => {
+    if (known.length || guardsDev(dir)) throw new Refused(`this push moves ${landing.join(' or ')}; use \`clud-bug land <number>\``);
+  };
+  /** Every branch here at once, `dev` too if there is one. */
+  const movesAll = () => {
+    if (known.length || ask(dir, 'rev-parse', '--verify', '-q', 'refs/heads/dev') !== null) moves();
+  };
 
   const [given, ...specs] = rest;
-  if (given?.dynamic) throw spellOut('where this pushes to');
+  if (given?.dynamic) return unclear('where this pushes to');
   const remote = given?.text ?? (current && ask(dir, 'config', `branch.${current}.pushRemote`)) ?? ask(dir, 'config', 'remote.pushDefault') ?? 'origin';
   // Another repository's branch of the same name is not the landing branch.
   const url = (name: string) => ask(dir, 'remote', 'get-url', '--push', name) ?? name;
@@ -189,21 +273,47 @@ function push(line: Line, dir: string | null, args: Word[]): void {
   const same = (a: string, b: string) => a === b || (slug(a) !== null && slug(a) === slug(b));
   if (remote !== 'origin' && !same(url(remote), url('origin'))) return;
 
-  const refused = () => new Refused(`this push moves ${landing.join(' or ')}; use \`clud-bug land <number>\``);
-  if (flags.some((f) => f === '--all' || f === '--mirror' || f === '--branches')) throw refused();
+  // A mirror also deletes what isn't here, and so does --prune with every branch.
+  if (flags.has('mirror') || ask(dir, 'config', '--type=bool', '--get', `remote.${remote}.mirror`) === 'true') return moves();
+  const everyBranch = flags.has('prune') ? moves : movesAll;
+  if (flags.has('all') || flags.has('branches')) return everyBranch();
+
+  const how = ask(dir, 'config', 'push.default');
+  /** Where git sends a branch named with no colon: as `remote.<name>.push` says, or else, by that setting, upstream. */
+  const sentTo = (name: string): string => {
+    const ref = `refs/heads/${name.replace(/^(refs\/)?heads\//, '')}`;
+    // Anything but a branch by its name goes to one of its own name. So do HEAD and `+name`, which never get here.
+    if (ask(dir, 'rev-parse', '--verify', '-q', ref) === null) return name;
+    for (const spec of ask(dir, 'config', '--get-all', `remote.${remote}.push`)?.split('\n') ?? []) {
+      const [source, to] = spec.replace(/^\+/, '').split(':');
+      const [start, end] = source!.split('*');
+      if (!to) continue;
+      if (ref === source) return to;
+      if (end !== undefined && ref.length >= start!.length + end.length && ref.startsWith(start!) && ref.endsWith(end)) {
+        return to.replace('*', () => ref.slice(start!.length, ref.length - end.length));
+      }
+    }
+    if (how !== 'upstream' && how !== 'tracking') return name;
+    // With 2 of them, or no remote, git goes by the name.
+    const branch = `branch.${ref.slice('refs/heads/'.length)}`;
+    const upstream = ask(dir, 'config', `${branch}.remote`) && ask(dir, 'config', '--get-all', `${branch}.merge`);
+    return upstream && !upstream.includes('\n') ? upstream : name;
+  };
 
   let wanted = specs;
+  // A delete goes by the name as written.
+  let named = !flags.has('delete');
   if (!wanted.length) {
-    if (flags.includes('--tags')) return;
+    if (flags.has('tags')) return;
     const configured = ask(dir, 'config', '--get-all', `remote.${remote}.push`);
-    const how = ask(dir, 'config', 'push.default');
-    if (configured) wanted = configured.split('\n').map(literal);
-    else if (how === 'matching') throw refused();
+    if (configured) {
+      wanted = configured.split('\n').map(literal);
+      named = false;
+    } else if (how === 'matching') return everyBranch();
     else if (how === 'nothing') return;
     else {
-      if (unsure) throw spellOut('which branch this pushes');
-      const upstream = how === 'upstream' || how === 'tracking' ? ask(dir, 'config', `branch.${current}.merge`) : null;
-      wanted = current ? [literal(upstream ?? current)] : [];
+      if (unsure) return unclear('which branch this pushes');
+      wanted = current ? [literal(current)] : [];
     }
   }
   for (let i = 0; i < wanted.length; i++) {
@@ -213,18 +323,27 @@ function push(line: Line, dir: string | null, args: Word[]): void {
       continue;
     }
     const text = spec.text.replace(/^\+/, '');
-    if (text === ':') throw refused();
+    if (text === ':') {
+      everyBranch();
+      continue;
+    }
     const colon = text.indexOf(':');
     let to = colon < 0 ? text : text.slice(colon + 1);
     // A variable before the colon still leaves the branch written out.
-    if (spec.dynamic && (colon < 0 || /[${]/.test(to))) throw spellOut('which branch this pushes to');
-    if (to === 'HEAD' || to === '@') {
-      if (current === null) throw spellOut('which branch this pushes to');
-      to = current;
+    if (spec.dynamic && (colon < 0 || /[${]/.test(to))) {
+      unclear('which branch this pushes to');
+      continue;
     }
+    if (to === 'HEAD' || to === '@') {
+      if (current === null) {
+        unclear('which branch this pushes to');
+        continue;
+      }
+      to = current;
+    } else if (colon < 0 && named && text === spec.text) to = sentTo(text);
     to = to.replace(/^(refs\/)?heads\//, '');
     const pattern = new RegExp(`^${to.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
-    if (landing.some((branch) => pattern.test(branch))) throw refused();
+    if (landing.some((branch) => pattern.test(branch))) moves();
   }
 }
 
@@ -403,6 +522,7 @@ function run(line: Line, source: string): void {
 
 /** Throws what refuses the event. Exported so that a test can put many commands through 1 process. */
 export function decide(input: string): void {
+  askUntil = Date.now() + 12_000;
   const event = JSON.parse(input);
   const dir = String(event.cwd);
   const acts = /\b(push|merge)\b|mergePullRequest|mergeBranch|AutoMerge/i.test(String(event.tool_input?.command));

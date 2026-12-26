@@ -3,12 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
-
-function fetch(repo: string): void {
-  const r = git(repo, ['fetch', '--quiet', '--prune', 'origin']);
-  if (!r.ok) throw new Error(`git fetch: ${r.err}`);
-}
+import { fetch, filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
 
 /** The commits on each landing branch since it switched on that changed files and have no record. */
 export function check(argv: string[]): void {
@@ -83,7 +78,14 @@ export function init(argv: string[]): void {
 
   fetch(repo);
   const tip = git(repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${lands}^{commit}`]);
-  if (!tip.ok) throw new Error(`origin has no ${lands} branch. Run: git push -u origin ${lands}`);
+  if (!tip.ok) {
+    // From the default branch as origin names it, and never from HEAD, so that no work in progress goes with it.
+    const from = /^ref: refs\/heads\/([\w./-]+)\tHEAD$/m.exec(git(repo, ['ls-remote', '--symref', 'origin', 'HEAD']).out)?.[1];
+    const make = from
+      ? `Run: git push origin origin/${from}:refs/heads/${lands}`
+      : `Origin doesn't say which branch is its default, so make ${lands} there yourself, from the branch that holds finished work`;
+    throw new Error(`origin has no ${lands} branch. ${make}, or name the branch finished work lands on: clud-bug init --lands <branch>`);
+  }
   const theirs = git(repo, ['show', `refs/remotes/origin/${lands}:${SETTINGS_PATH}`]);
   const there = settingsIn(theirs.ok ? theirs.out : null, `on ${lands}`);
   if (here?.['since'] || there?.['since']) throw new Error(`${SETTINGS_PATH} already has "since", so it is never replaced. Edit it by hand`);

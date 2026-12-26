@@ -48,7 +48,7 @@ if (args[0] === 'pr') {
     if (pr.later && pr.viewed) pr.checks = pr.later;
     pr.viewed = true;
     process.stdout.write(JSON.stringify({
-      number: Number(number), state: pr.state ?? 'OPEN', baseRefName: pr.base, headRefOid: head,
+      number: Number(number), state: pr.state ?? 'OPEN', baseRefName: pr.base, headRefName: pr.head, headRefOid: head, isCrossRepository: !!pr.fork,
       mergeCommit: pr.merged ? { oid: pr.merged } : null, statusCheckRollup: pr.checks ?? [],
     }));
   } else if (args[1] === 'merge') {

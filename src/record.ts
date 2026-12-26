@@ -1,7 +1,7 @@
 // The files under <git common dir>/clud-bug/: each brief, each answer, and why an answer didn't count.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -34,6 +34,8 @@ export interface Brief {
   commit: string;
   start: string;
   files: string[];
+  /** Files that also changed on the landing branch since the look before, where the change still differs from it. */
+  landed: string[];
   after: string | null;
   askReason: boolean;
   /** Every risk a second reviewer has been told to look at, in this review and the ones before it. */
@@ -50,6 +52,8 @@ export interface Saved {
   report: string | null;
   answer?: Answer;
   refused?: string;
+  /** A later readable answer that says something blocks. The first one still counts, and this one holds too. */
+  holds?: true;
 }
 export type Result = 'clean' | 'findings' | 'not reviewed';
 
@@ -81,15 +85,6 @@ export const nameOf = (number: string) => (number.endsWith('-1') ? 'Beetle' : 'W
 
 export const recordDir = (repo: string) => join(commonDir(repo), 'clud-bug');
 
-function readJson<T>(path: string): T | null {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as T;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw e;
-  }
-}
-
 /** Writes the whole file or nothing. An existing file wins, and this returns false. */
 export function write(dir: string, name: string, value: unknown): boolean {
   mkdirSync(dir, { recursive: true });
@@ -104,6 +99,13 @@ export function write(dir: string, name: string, value: unknown): boolean {
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+
+/** Writes the whole file or nothing, over what was there. Only for why an answer was last refused. */
+export function replace(dir: string, name: string, value: unknown): void {
+  const tmp = join(dir, `.${name}.${process.pid}`);
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  renameSync(tmp, join(dir, name));
 }
 
 /** Never throws: a line that can't be written must not cost an answer. */
@@ -129,10 +131,46 @@ export function problems(repo: string): string[] {
   });
 }
 
-export const readBrief = (repo: string, number: string) => readJson<Brief>(join(recordDir(repo), `${number}.brief.json`));
-
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** A saved file that can't be used. Its message says which, and what to do. */
+export class Damaged extends Error {}
+
+const hasLists = (v: Record<string, unknown>, ...keys: string[]) => keys.every((k) => Array.isArray(v[k]));
+
+/** What a saved file holds: null where there is none, undefined where it is damaged. */
+function readObject(path: string): Record<string, unknown> | null | undefined {
+  try {
+    const v: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return isObject(v) ? v : undefined;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (e instanceof SyntaxError) return undefined;
+    throw e;
+  }
+}
+
+/** A reviewer's readable answer, or null where there is none. */
+export function readAnswer(repo: string, number: string): Saved | null {
+  const path = join(recordDir(repo), `${number}.answer.json`);
+  const v = readObject(path);
+  if (v === null) return null;
+  if (v && isObject(v['answer']) && hasLists(v['answer'], 'not_checked', 'findings', 'earlier')) return v as unknown as Saved;
+  throw new Damaged(`${path} is damaged, so what reviewer ${number} said can't be read. Read it for anything that blocks, then delete it and ask for a new review: clud-bug review <commit>`);
+}
+
+/** A review's brief, or null where there is none. */
+export function readBrief(repo: string, number: string): Brief | null {
+  const path = join(recordDir(repo), `${number}.brief.json`);
+  const v = readObject(path);
+  if (v === null) return null;
+  if (v && ['commit', 'start', 'text'].every((k) => typeof v[k] === 'string') && hasLists(v, 'files', 'risks', 'earlier')) {
+    return { ...v, landed: v['landed'] ?? [] } as unknown as Brief;
+  }
+  const id = reviewOf(number);
+  throw new Damaged(`${path} is damaged, so review ${id} can't be read. Read the other ${id} files beside it for anything that blocks, then delete it and ask for a new review: clud-bug review <commit>`);
+}
 
 /** The JSON block the report ends with, checked against what this brief asked. Throws the reason. */
 export function parseAnswer(report: string, brief: Brief): Answer {
@@ -216,6 +254,16 @@ export function readRefused(path: string): Saved | null {
   }
 }
 
+/** Why this reviewer's answer was last refused, or null where that isn't saved. */
+function whyRefused(path: string): string | null {
+  try {
+    const why: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return typeof why === 'string' ? why : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 1 open item for each of a review's refused answers that says something blocks, named by its review number
  * and a hash of its whole text. Nothing is read out of the text. A damaged file is 1 item too.
@@ -232,7 +280,7 @@ export function refusedIn(repo: string, id: string): Finding[] {
     const saved = readRefused(path);
     if (!saved) return held(`clud-bug can't read ${path}, which may have held a finding. Read it; if nothing in it blocks, delete it.`);
     const text = saved.report ?? '';
-    if (!saysBlocks(text)) return [];
+    if (!saved.holds && !saysBlocks(text)) return [];
     const named = `refused answer ${number} ${hashOf(text)} says something blocks`;
     return held(text.length > 4000 ? `${named}. It is too long to show here; read all of it in ${path}` : `${named}: ${text}`);
   });
@@ -246,6 +294,7 @@ export interface Review {
   commit: string;
   start: string;
   files: string[];
+  landed: string[];
   after: string | null;
   reviewers: Reviewer[];
   result: Result;
@@ -253,6 +302,8 @@ export interface Review {
   findings: Finding[];
   reason: Reason | null;
 }
+
+const NO_ANSWER = "no answer yet; if it did answer, the hooks aren't set up: https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks";
 
 /** Every review this repository holds. */
 export function listReviews(repo: string): Review[] {
@@ -278,10 +329,17 @@ export function readReview(repo: string, id: string): Review | null {
 
   const reviewers = briefs.map((b): Reviewer => {
     const refused = join(dir, `${b.number}.refused.json`);
-    const saved = readJson<Saved>(join(dir, `${b.number}.answer.json`)) ??
+    const read = readAnswer(repo, b.number);
+    const saved: Saved = read ??
       readRefused(refused) ??
-      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: existsSync(refused) ? `${refused} is damaged; delete it` : 'no answer yet' };
+      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, ...(existsSync(refused) ? {} : { refused: NO_ANSWER }) };
     const a = saved.answer;
+    if (!a) {
+      // The first refused answer is the one kept here; the reason given is the latest one's.
+      const latest = existsSync(refused) ? whyRefused(join(dir, `${b.number}.why.json`)) : null;
+      const why: unknown = latest ?? saved.refused;
+      saved.refused = typeof why === 'string' ? why : `${refused} is damaged; delete it`;
+    }
     const open = a && (a.findings.length > 0 || a.earlier.some((e) => e.status === 'still open'));
     return { ...saved, number: b.number, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };
   });
@@ -295,6 +353,7 @@ export function readReview(repo: string, id: string): Review | null {
     commit: first.commit,
     start: first.start,
     files: first.files,
+    landed: first.landed,
     after: first.after,
     reviewers,
     result: reviewers.some((r) => r.result === 'not reviewed')
