@@ -1,91 +1,30 @@
 name: CI
 
+# `ci` is the one required check. It is one job that runs scripts/check.sh, with
+# no `needs:` and no `if:`, so it cannot be skipped. GitHub counts a skipped
+# required check as passing; a failed or cancelled one blocks the merge.
+# No `paths:` filter: a filtered-out required check never reports.
+
 on:
   push:
     branches: [main]
   pull_request:
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '20'
-          cache: 'npm'
-      # Release-gate guard (#251): package.json + CHANGELOG version strings
-      # must be valid SemVer. Runs before install — it needs no deps, and a
-      # bad version should fail in seconds, not after a full build.
-      - run: node scripts/check-version.mjs
-      # v0.7.0: vitest replaces node:test; needs install before npm test.
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      # SPEC §6.6 conformance fixtures (byte-identical release-gate). Runs
-      # after build so scripts/fixture-check.mjs can import from dist/.
-      - run: npm run test:fixtures
+permissions:
+  contents: read
 
-  actionlint:
+jobs:
+  ci:
+    name: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
-      # v0.7.0: install + build so the template renderer (which imports from
-      # dist/core/) can resolve modules. Previously imported from lib/render.js
-      # and lib/prompts.js, but Phase 2 moved both under src/core/ → dist/core/.
-      - run: npm ci
-      - run: npm run build
-      - name: Render templates with placeholder values
-        run: |
-          mkdir -p .ci-rendered
-          # v0.6.22 / 0.0.O: render via the real renderer so REVIEW_SCHEMA +
-          # CLUD_BUG_VERSION + REVIEW_PROMPT substitutions land. Previously
-          # only PROJECT_DESCRIPTION + LANGUAGE_HINTS were sed-substituted;
-          # the new {{REVIEW_SCHEMA}} and {{CLUD_BUG_VERSION}} placeholders
-          # leaked literal {{...}} braces into shell run blocks and SC1083'd
-          # actionlint. The renderer matches what clud-bug init produces.
-          for tmpl in templates/workflow*.yml.tmpl; do
-            tmpl_name=$(basename "$tmpl")
-            out=".ci-rendered/${tmpl_name%.tmpl}"
-            node -e "
-              import('./dist/core/render.js').then(async ({renderFile, templateLanguage}) => {
-                const {reviewPrompt} = await import('./dist/core/prompts.js');
-                const out = await renderFile('$tmpl', {
-                  REVIEW_PROMPT: reviewPrompt({
-                    projectDescription: 'A test project.',
-                    language: templateLanguage('$tmpl_name'),
-                  }),
-                });
-                process.stdout.write(out);
-              });
-            " > "$out"
-          done
-      - name: Install actionlint
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-        run: |
-          curl -fsSL -o actionlint.tar.gz \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          tar -xzf actionlint.tar.gz actionlint
-          ./actionlint -version
-      - name: Lint templates
-        run: ./actionlint .ci-rendered/*.yml
-      - name: Lint own workflows
-        # Scoped to clud-bug-owned workflows only. Logmind-installed workflows
-        # (check-decisions, check-doc-links, logmind-aggregate) are managed
-        # upstream by the logmind tool — file shellcheck issues against
-        # thrillmade/logmind, not here.
-        run: |
-          # PR #170 (2026-06-17 stop-the-bleed) deleted clud-bug-review.yml +
-          # claude-code-review.yml — they consumed ANTHROPIC_API_KEY directly
-          # and double-billed alongside the hosted App's AI Gateway path. Removed
-          # from this lint list. clud-bug-audit.yml is on consumer repos only;
-          # never lived in clud-bug itself.
-          for wf in .github/workflows/ci.yml \
-                    .github/workflows/clud-bug-self-update.yml; do
-            if [ -f "$wf" ]; then ./actionlint "$wf"; fi
-          done
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      - run: scripts/check.sh
