@@ -81,7 +81,7 @@ find_actionlint() {
   rm -f "$actionlint" && tar -xzf "$dir/$tarball" -C "$dir" actionlint
 }
 
-# Our own workflows. The others are installed by logmind and linted there.
+# Our own workflows. logmind-self-update.yml comes from logmind and is linted there.
 lint_workflows() {
   find_actionlint && "$actionlint" \
     .github/workflows/ci.yml \

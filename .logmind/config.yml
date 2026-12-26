@@ -1,3 +1,4 @@
+# Keep this file: without it, a 1.x logmind init erases docs/decisions.md.
 # logmind configuration
 # This file controls how logmind behaves in this project
 
@@ -9,9 +10,8 @@ git:
   # the working tree (the pre-v0.1.2 behavior).
   auto_commit: true
 
-  # Push automatically after committing. Safe with scoped staging above —
-  # unrelated working-tree changes do not piggyback on the decision commit.
-  auto_push: true
+  # Never push by itself.
+  auto_push: false
 
   # Commit message template
   # Available variables: {decision}
@@ -30,8 +30,8 @@ decisions:
 
 # File structure generation
 file_structure:
-  # Update file-structure.md on every log
-  auto_update: true
+  # That page is gone, so log must not make it again.
+  auto_update: false
 
   # Directories and files to ignore in tree output.
   # logmind also reads the project's .gitignore and unions these patterns.

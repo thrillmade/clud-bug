@@ -6,18 +6,19 @@ Claude Code, Cline, Continue, Aider, ...) read this file directly. Per-tool
 files like `CLAUDE.md` or `.cursorrules` are stubs that point here so the
 guidance lives in one place.
 
-<!-- logmind-start -->
-<!-- logmind-block-version: v7-pointer -->
-## Decision logging — `logmind log` is the commit primitive
+## How work lands here
 
-**`logmind log` replaces `git add` + `git commit` + `git push` for any change that carries a decision** — do not run those git commands directly.
+Finished work goes into `dev`, through clud-bug itself. When a piece is finished and committed, `clud-bug review` prints the briefs. Send each one whole to its own `reviewer` agent, fix what blocks, and run `clud-bug land <pull request>`. [docs/review-record.md](docs/review-record.md) has the rest. Only the owner merges into `main`.
+
+## Say why
+
+A change that decides something says why, in `docs/decisions-branches/<branch>.md`: what was decided, the reason, what else was considered, and what follows from it. [logmind](https://logmind.dev) writes the entry:
 
 ```bash
-logmind log "summary" -r "why" -a "alternative" -i "implication"
+logmind log --no-commit "what" -r "why" -a "what else was considered" -i "what follows"
 ```
 
-This project uses [logmind](https://logmind.dev). What counts as a decision, branch routing, `--stage scoped` for unrelated WIP, `logmind doctor`, and the required-reading list ([`docs/timeline.md`](docs/timeline.md), [`docs/decisions.md`](docs/decisions.md), [`docs/file-structure.md`](docs/file-structure.md), `docs/decisions-branches/<branch>.md`) all live in the **`logmind` agent skill** at https://github.com/thrillmade/agent-skills/tree/main/skills/logmind.
-<!-- logmind-end -->
+Commit that file by name, with your own files. Without `--no-commit`, logmind commits every changed file in the folder. `logmind timeline` prints the history.
 
 ## Project Overview
 
