@@ -1,7 +1,7 @@
 // `land`, `check`, and `init`, run as commands against a bare origin and a stand-in gh.
 // Needs `npm run build` first: this runs dist/main.js.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
@@ -224,6 +224,45 @@ describe('land refuses', () => {
     const r = run(w, 'review', change(w, { 'b.txt': 'more\n' }), '--after', id);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(`${id} is not reviewed, so there is nothing to take a second look after (Beetle, reviewer ${number}: `);
+  });
+
+  test('a damaged refused answer, which is said to be damaged and named', () => {
+    const { w, id, number } = nameless();
+    const file = join(w.repo, '.git', 'clud-bug', `${number}.refused.json`);
+    refuses(w, `has no answer that counts (${file} is damaged; delete it)`);
+    const r = run(w, 'review', change(w, { 'b.txt': 'more\n' }), '--after', id);
+    expect(r.stderr).toContain(`Beetle, reviewer ${number}: ${file} is damaged; delete it`);
+  });
+
+  test.each(['null', '{}', '{"number": "cb'])('a damaged brief file holding %s, which is said plainly and never counts', (damage) => {
+    const w = world();
+    change(w);
+    const { id, numbers, briefs } = reviewed(w);
+    const file = join(w.repo, '.git', 'clud-bug', `${numbers[0]}.brief.json`);
+    writeFileSync(file, damage);
+    for (const args of [['land', '1'], ['review', 'HEAD', '--after', id]]) {
+      const r = run(w, ...args);
+      expect(r.status, r.stdout).toBe(1);
+      expect(r.stderr).toMatch(/^clud-bug: \S+\.brief\.json is damaged, so review cb-[0-9a-f]{6} can't be read\. /);
+      expect(r.stderr).toContain(file);
+      expect(r.stderr).toContain('then delete it and ask for a new review');
+    }
+    expect(merges(w)).toEqual([]);
+    answer(w, briefs[0], {}, 'another');
+    expect(readFileSync(join(w.repo, '.git', 'clud-bug', 'problems.log'), 'utf8')).toContain(`${file} is damaged`);
+  });
+
+  test('the reason given is the latest one', () => {
+    const w = world();
+    change(w);
+    const { briefs, id } = review(w, 'HEAD');
+    const nothing = () => 'All good.';
+    const extra = (n) => `\`\`\`json\n${JSON.stringify({ review: n, not_checked: [], findings: [], severity: 'low' })}\n\`\`\``;
+    for (const [report, why] of [[nothing, "doesn't end with a JSON block"], [extra, 'a key we don\'t know: "severity"'], [nothing, "doesn't end with a JSON block"]]) {
+      answer(w, briefs[0], report, 'first');
+      expect(refuses(w, 'has no answer that counts (')).toMatch(new RegExp(`has no answer that counts \\([^\n]*${why}`));
+      expect(run(w, 'review', 'HEAD', '--after', id).stderr).toContain(why);
+    }
   });
 
   test('a part that was not checked', () => {
@@ -977,6 +1016,47 @@ describe('a refused answer that says something blocks', () => {
     const [, path] = /read all of it in (\S+\.refused\.json)/.exec(brief);
     expect(readFileSync(path, 'utf8')).toContain('xxxxx \\"blocks\\": true');
     expect(path).toContain(numbers[0]);
+    lands(w);
+  });
+
+  test.each([
+    ['refused', () => 'This blocks landing: half \ud83d and \ude00 an emoji, and a whole \u{1F600}.'],
+    ['readable', { findings: [{ ...bug, breaks: 'half \ud83d and \ude00 an emoji, and a whole \u{1F600}' }] }],
+  ])('holding half an emoji can be closed by a look, which shows it: %s', (_, report) => {
+    const { w, id } = open(report);
+    reviewed(w);
+    refuses(w, 'an emoji');
+    const brief = close(w, id);
+    expect(brief).toContain('half \\ud83d and \\ude00 an emoji, and a whole \u{1F600}');
+    lands(w);
+  });
+
+  test('that arrives with others at once is kept with each of them', async () => {
+    const { w, id, briefs, numbers } = open(() => 'All good.');
+    const path = join(temp(), 'agent.jsonl');
+    writeFileSync(path, JSON.stringify({ type: 'user', message: { role: 'user', content: briefs[0] } }) + '\n');
+    const send = (i) => new Promise((done) => {
+      const child = spawn('node', [MAIN, 'hook', 'agent-finished'], { env: w.env });
+      child.on('close', done);
+      child.stdin.end(JSON.stringify({ hook_event_name: 'SubagentStop', cwd: w.repo, agent_id: 'first', agent_type: 'reviewer', agent_transcript_path: path, last_assistant_message: `Part ${i} blocks landing.` }));
+    });
+    const parts = [0, 1, 2, 3, 4, 5, 6, 7];
+    expect(await Promise.all(parts.map(send))).toEqual(parts.map(() => 0));
+    reviewed(w);
+    const refused = refuses(w, parts.map((i) => `Part ${i} blocks landing.`));
+    expect(new Set(refused.match(item(numbers[0]))).size).toBe(8);
+    expect(rows(close(w, id))).toHaveLength(8);
+    lands(w);
+  });
+
+  test('is held in a second worktree, where a look can close it', () => {
+    // Very long, so the item names the file: the words have to be the same from both.
+    const { w, id } = open(() => `${'x'.repeat(5000)} blocks`);
+    const tree = { ...w, repo: join(temp(), 'tree') };
+    git(w.repo, 'worktree', 'add', '-q', '--detach', tree.repo);
+    reviewed(tree);
+    refuses(tree, 'says something blocks. It is too long to show here');
+    close(tree, id);
     lands(w);
   });
 

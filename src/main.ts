@@ -64,7 +64,9 @@ function briefText(b: Omit<Brief, 'text'>, repo: string, startIs: string, lookFo
       : []),
     '',
     format(b),
-  ].join('\n');
+  ].join('\n')
+    // Half an emoji can't be printed: it would reach the reviewer changed, and the brief wouldn't be whole.
+    .replace(/\p{Cs}/gu, (half) => `\\u${half.charCodeAt(0).toString(16)}`);
 }
 
 function review(argv: string[]): void {

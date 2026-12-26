@@ -2,7 +2,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { type Finding, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
+import { Damaged, type Finding, nameOf, openIn, problems, type Review, readBrief, readReview } from './record.js';
 import { filesIn, git, gitOut, GitStopped, isAncestor, namedBesideDev, namedRisks, needsReason, readSettings, REPAIRS, SETTINGS_PATH, type Settings, settingsOf, topLevel, wrongSettings } from './repo.js';
 
 interface Check {
@@ -272,8 +272,8 @@ export function land(argv: string[]): void {
     v = verdict(repo, base, head, settings, owner, rerun);
     refusals.push(...v.refusals);
   } catch (e) {
-    // Git stopping says nothing about the branch.
-    if (e instanceof GitStopped) throw e;
+    // Git stopping, or a damaged file, says nothing about the branch.
+    if (e instanceof GitStopped || e instanceof Damaged) throw e;
     refusals.push({
       what: `it goes into ${branch}, which can't be landed into (${(e as Error).message})`,
       next: `gh pr edit ${number} --base ${lands()}`,

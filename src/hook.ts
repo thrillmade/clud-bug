@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { type Brief, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readRefused, readReview, recordDir, reviewOf, type Saved, saysBlocks, write } from './record.js';
+import { type Brief, Damaged, hashOf, homeDir, isWhole, markers, mentions, note, parseAnswer, readBrief, readRefused, readReview, recordDir, replace, reviewOf, type Saved, saysBlocks, write } from './record.js';
 import { type Call, wroteIn } from './wrote.js';
 
 interface Entry {
@@ -98,6 +98,7 @@ export function agentFinished(input: string): void {
     // The folder the brief names may be gone while its repository isn't.
     let brief: Brief | null = null;
     let at = repo;
+    let damaged: string | null = null;
     for (const folder of [repo, event.cwd]) {
       try {
         const d = recordDir(folder);
@@ -108,12 +109,13 @@ export function agentFinished(input: string): void {
           at = folder;
           break;
         }
-      } catch {
-        // Not a repository.
+      } catch (e) {
+        // Anything else: not a repository.
+        if (e instanceof Damaged) damaged = e.message;
       }
     }
     if (!brief || !dir) {
-      lines.push([dir ?? homeDir(), `an answer for ${number} was not saved: no such brief in ${repo}`]);
+      lines.push([dir ?? homeDir(), `an answer for ${number} was not saved: ${damaged ?? `no such brief in ${repo}`}`]);
       return;
     }
 
@@ -183,6 +185,7 @@ export function agentFinished(input: string): void {
       write(dir, `${number}.${hashOf(report ?? '')}.refused.json`, saved);
     }
     lines.push([dir, `the answer for ${number} doesn't count: ${saved.refused}`]);
+    replace(dir, `${number}.why.json`, saved.refused);
   } catch (e) {
     // A hook never stops the chat.
     lines.push([dir ?? homeDir(), `an answer could not be saved: ${(e as Error).message}`]);

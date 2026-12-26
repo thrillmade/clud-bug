@@ -1,7 +1,7 @@
 // The files under <git common dir>/clud-bug/: each brief, each answer, and why an answer didn't count.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -106,6 +106,13 @@ export function write(dir: string, name: string, value: unknown): boolean {
   }
 }
 
+/** Writes the whole file or nothing, over what was there. Only for why an answer was last refused. */
+export function replace(dir: string, name: string, value: unknown): void {
+  const tmp = join(dir, `.${name}.${process.pid}`);
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  renameSync(tmp, join(dir, name));
+}
+
 /** Never throws: a line that can't be written must not cost an answer. */
 export function note(dir: string, line: string): void {
   try {
@@ -129,10 +136,28 @@ export function problems(repo: string): string[] {
   });
 }
 
-export const readBrief = (repo: string, number: string) => readJson<Brief>(join(recordDir(repo), `${number}.brief.json`));
-
 const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** A saved file that can't be used. Its message says which, and what to do. */
+export class Damaged extends Error {}
+
+/** A review's brief, or null where there is none. */
+export function readBrief(repo: string, number: string): Brief | null {
+  const path = join(recordDir(repo), `${number}.brief.json`);
+  let v: unknown;
+  try {
+    v = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (!(e instanceof SyntaxError)) throw e;
+  }
+  const whole = isObject(v) && ['commit', 'start', 'text'].every((k) => typeof v[k] === 'string') &&
+    ['files', 'risks', 'earlier'].every((k) => Array.isArray(v[k]));
+  if (whole) return v as unknown as Brief;
+  const id = reviewOf(number);
+  throw new Damaged(`${path} is damaged, so review ${id} can't be read. Read the other ${id} files beside it for anything that blocks, then delete it and ask for a new review: clud-bug review <commit>`);
+}
 
 /** The JSON block the report ends with, checked against what this brief asked. Throws the reason. */
 export function parseAnswer(report: string, brief: Brief): Answer {
@@ -216,6 +241,16 @@ export function readRefused(path: string): Saved | null {
   }
 }
 
+/** Why this reviewer's answer was last refused, or null where that isn't saved. */
+function whyRefused(path: string): string | null {
+  try {
+    const why: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return typeof why === 'string' ? why : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 1 open item for each of a review's refused answers that says something blocks, named by its review number
  * and a hash of its whole text. Nothing is read out of the text. A damaged file is 1 item too.
@@ -278,10 +313,18 @@ export function readReview(repo: string, id: string): Review | null {
 
   const reviewers = briefs.map((b): Reviewer => {
     const refused = join(dir, `${b.number}.refused.json`);
-    const saved = readJson<Saved>(join(dir, `${b.number}.answer.json`)) ??
+    const answered = join(dir, `${b.number}.answer.json`);
+    const read = readJson<Saved>(answered);
+    const saved: Saved = read ??
       readRefused(refused) ??
-      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, refused: existsSync(refused) ? `${refused} is damaged; delete it` : 'no answer yet' };
+      { number: b.number, agent: null, role: null, model: null, asked: b.text, report: null, ...(existsSync(refused) ? {} : { refused: 'no answer yet' }) };
     const a = saved.answer;
+    if (!a) {
+      // The first refused answer is the one kept here; the reason given is the latest one's.
+      const latest = !read && existsSync(refused) ? whyRefused(join(dir, `${b.number}.why.json`)) : null;
+      const why: unknown = latest ?? saved.refused;
+      saved.refused = typeof why === 'string' ? why : `${read ? answered : refused} is damaged; delete it`;
+    }
     const open = a && (a.findings.length > 0 || a.earlier.some((e) => e.status === 'still open'));
     return { ...saved, number: b.number, result: !a || a.not_checked.length ? 'not reviewed' : open ? 'findings' : 'clean' };
   });
