@@ -6,6 +6,7 @@
     "bin": "a change to the checks",
     "test": "a change to the checks",
     "scripts": "a change to the checks",
+    "tsconfig.json": "a change to the checks",
     "vitest.config.ts": "a change to the checks",
     "package.json": "a package release, or a change to how the checks run"
   }
