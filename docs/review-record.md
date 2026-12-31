@@ -132,23 +132,23 @@ Set them up once for every project, in your own terminal:
 clud-bug lock
 ```
 
-It works on macOS, Linux, and WSL. It asks `sudo` to write 1 file, `clud-bug.json`, in Claude Code's managed settings, which only an admin can change:
+It works on macOS, Linux, and WSL. It asks `sudo` to write 1 file, `clud-bug.json`, in Claude Code's managed settings, which take root to change:
 
-| Computer | File |
-|---|---|
-| macOS | `/Library/Application Support/ClaudeCode/managed-settings.d/clud-bug.json` |
-| Linux and WSL | `/etc/claude-code/managed-settings.d/clud-bug.json` |
+| Computer | File | Who can undo it |
+|---|---|---|
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.d/clud-bug.json` | Whoever has an admin password |
+| Linux | `/etc/claude-code/managed-settings.d/clud-bug.json` | Whoever has an admin password |
+| WSL | `/etc/claude-code/managed-settings.d/clud-bug.json` | Anyone, agents included: `wsl.exe -u root` asks for no password |
 
 - You type your password to `sudo`, and clud-bug never sees it. What runs as root is a short shell script, `AS_ROOT` in [`src/lock.ts`](../src/lock.ts), that writes this file.
 - It covers every account on the computer. On an account without `clud-bug` on its `PATH`, every push and merge in Claude Code is refused.
 - Claude Code on the web doesn't read it.
-- Claude Code 2.1.83 or later reads it. An older one doesn't, and runs no hooks from it.
-- Your own settings can't remove these hooks or turn them off, and no agent can without the password.
-- `/status` in Claude Code shows `Enterprise managed settings` in its "Setting sources" line.
-- If your own settings hold the same hooks, each still runs once. That copy can go.
+- Your own settings can't remove these hooks or turn them off. On macOS and Linux, no agent can without the password. On WSL one can.
+- Restart Claude Code, then type `/status`. Its "Setting sources" line has to show `Enterprise managed settings (drop-ins)` or `(file + drop-ins)`, or a list ending in `, merged` that names `file`. `(file)` is enough only when the hooks are in `managed-settings.json` itself. With anything else, such as `(remote)` or `(plist)`, Claude Code isn't using this file, hooks included. Claude Code older than 2.1.83 doesn't read it either.
+- If your own settings hold the same hooks, each still runs once. That copy can go once `/status` shows one of those.
 - It never edits or deletes another file. It names a managed file that holds a different clud-bug hook, which you take out by hand.
-- Run again, it changes nothing if both current hooks are already in a managed file that only root can change.
-- Where a managed file has `"disableAllHooks": true`, no hook runs. `lock` names the file and fails until that's taken out.
+- It fails, and names the file, where another managed file can be changed without root, or one has `"disableAllHooks": true`, which stops every hook.
+- Run again, it changes nothing and asks for no password if both current hooks are already in managed files that every account can read and only root can change, the folders too, and its own file, if it's there, is just as it writes it. Otherwise it writes its file again.
 
 To undo it, delete the file. There is no command for that, so that removing it takes you. Do it before you uninstall clud-bug: hooks that can't find clud-bug refuse every push and merge.
 
@@ -162,6 +162,7 @@ sudo rm /etc/claude-code/managed-settings.d/clud-bug.json                       
 - It keeps the hooks in place, not the `clud-bug` program they run. That sits where you, and so an agent, can change it.
 - Where `sudo` asks for no password, an agent can undo it.
 - If your company sends Claude Code its settings from a server or through device management, Claude Code by default ignores this file, hooks included.
+- It doesn't check the folders above `ClaudeCode` or `claude-code`, or macOS access lists.
 
 ### What the hooks do
 

@@ -6,10 +6,10 @@ All notable changes to clud-bug. Format follows [Keep a Changelog](https://keepa
 
 ### Added
 
-- `clud-bug lock` sets up the 2 hooks in Claude Code's managed settings, where only an admin can remove them. It asks `sudo` for your password, on macOS, Linux, and WSL. See [Hooks](docs/review-record.md#hooks).
+- `clud-bug lock` sets up the 2 hooks in Claude Code's managed settings, where your own settings can't turn them off. It asks `sudo` for your password, on macOS, Linux, and WSL. On WSL, `wsl.exe -u root` gives root with no password. See [Hooks](docs/review-record.md#hooks).
 - `clud-bug init` names it when the hooks aren't set up.
 
-If you pasted the hooks for 2.0.0: update, run `clud-bug lock`, then take the pasted copy out of `~/.claude/settings.json`.
+If you pasted the hooks for 2.0.0: update, run `clud-bug lock`, and restart Claude Code. Once `/status` shows `Enterprise managed settings (drop-ins)` or `(file + drop-ins)`, take the pasted copy out of `~/.claude/settings.json`.
 
 ## [2.0.0] — 2026-12-30
 

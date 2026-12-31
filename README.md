@@ -25,11 +25,11 @@ A second look at a fix keeps the same names.
 | `clud-bug land <pull request or branch>` | Checks the record, then merges. |
 | `clud-bug check` | Lists the commits that landed with no record. |
 | `clud-bug init [--lands <branch>]` | Writes the settings file, `.claude/skills/.clud-bug.json`. |
-| `clud-bug lock` | Sets up the 2 hooks where only an admin can remove them. |
+| `clud-bug lock` | Sets up the 2 hooks where your own settings can't turn them off. |
 
 ## The 2 hooks
 
-`clud-bug lock` sets up both, once for every project. [The review record](docs/review-record.md#hooks) has what it writes, its limits, and how to paste them instead.
+`clud-bug lock` sets up both in Claude Code's managed settings, once for every project. [The review record](docs/review-record.md#hooks) has what it writes, who can still undo it, and how to paste them instead.
 
 - **When an agent finishes**, clud-bug saves the reviewer's answer.
 - **Before a merge or a push**, clud-bug refuses one that would skip `clud-bug land`.

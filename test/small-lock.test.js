@@ -36,6 +36,7 @@ function computer({ free = false, edit = (s) => s, root, ...more } = {}) {
     writes: () => calls.filter((a) => !a.includes('-n')),
     owner: process.getuid(),
     isRoot: false,
+    wsl: false,
     terminal: true,
     userSettings: join(top, 'home', 'settings.json'),
     sudo(args) {
@@ -203,9 +204,8 @@ describe('run again', () => {
     const c = computer();
     put(c, c.base, { hooks: HOOKS });
     chmodSync(c.base, 0o666);
-    const out = locks(c);
+    expect(() => locks(c)).toThrow(`not locked: ${c.base} can be written by more than root. Fix: sudo chown root "${c.base}" && sudo chmod 644 "${c.base}"`);
     expect(read(c.file)).toBe(FILE);
-    expect(out).toContain(`Claude Code obeys this file too: ${c.base} can be written by more than root`);
   });
 
   test('writes its file again when others can write it', () => {
@@ -278,6 +278,81 @@ describe('a managed file that stops the hooks or Claude Code', () => {
     const c = computer();
     put(c, c.base, body);
     expect(locks(c)).not.toContain(c.base);
+  });
+});
+
+describe('another managed file that more than root can change', () => {
+  const another = (c) => join(c.drop, 'z.json');
+  const writable = (c) => {
+    put(c, another(c), {});
+    chmodSync(another(c), 0o664);
+  };
+
+  test.each([
+    ['others can write it', writable, 'can be written by more than root'],
+    ['it is broken and others can write it', (c) => (put(c, another(c), '{ nope'), chmodSync(another(c), 0o646)), 'can be written by more than root'],
+    ['it is a link to nothing', (c) => (write(c.drop, { keep: '' }), symlinkSync(join(temp(), 'gone'), another(c))), 'is a link'],
+  ])('is not called locked when %s, on either run', (_, make, why) => {
+    const c = computer();
+    make(c);
+    const message = `not locked: ${another(c)} ${why}`;
+    expect(() => locks(c)).toThrow(message);
+    expect(read(c.file)).toBe(FILE);
+    expect(said.join('\n')).not.toMatch(/(^|\n)(already )?locked/i);
+    said.length = 0;
+    c.calls.length = 0;
+    expect(() => locks(c)).toThrow(message);
+    expect(c.calls).toEqual([]);
+    expect(said.join('\n')).not.toMatch(/(^|\n)(already )?locked/i);
+  });
+
+  test('is only a note when root alone can change it, though not every account can read it', () => {
+    const c = computer();
+    put(c, another(c), {});
+    chmodSync(another(c), 0o600);
+    expect(locks(c)).toContain(`${another(c)} can't be read by every account`);
+    expect(said.join('\n')).toContain('Locked.');
+  });
+});
+
+describe('on WSL', () => {
+  const LINE = 'On WSL, `wsl.exe -u root` gives root with no password, so an agent can still undo this.';
+
+  test('locks, and says on both runs that an agent can still undo it', () => {
+    const c = computer({ wsl: true });
+    expect(locks(c)).toContain('Locked.');
+    expect(said).toContain(LINE);
+    expect(locks(c)).toContain('Already locked');
+    expect(said).toContain(LINE);
+  });
+
+  test('is not mentioned anywhere else', () => {
+    const c = computer();
+    expect(locks(c)).not.toContain('WSL');
+    expect(locks(c)).not.toContain('WSL');
+  });
+});
+
+describe('the lines it prints', () => {
+  test('are 5 for a first lock, with the restart, and what /status has to show', () => {
+    const c = computer();
+    const lines = locks(c).split('\n');
+    expect(lines).toHaveLength(5);
+    expect(lines.at(-1)).toBe('Restart Claude Code, then type /status: "Setting sources" has to show "Enterprise managed settings (drop-ins)" or "(file + drop-ins)".');
+  });
+
+  test('keep the copy in the user settings until /status shows the file in use', () => {
+    const c = computer();
+    write(join(c.userSettings, '..'), { 'settings.json': JSON.stringify({ hooks: HOOKS }) });
+    expect(locks(c)).toContain('That copy can go once /status shows that;');
+    expect(locks(c)).toContain('That copy can go once /status shows "Enterprise managed settings (drop-ins)" or "(file + drop-ins)";');
+  });
+
+  test('ask for "file" where the hooks are in the base file', () => {
+    const c = computer();
+    put(c, c.base, { hooks: HOOKS });
+    write(join(c.userSettings, '..'), { 'settings.json': JSON.stringify({ hooks: HOOKS }) });
+    expect(locks(c)).toContain('once /status shows "Enterprise managed settings (file)" or "(file + drop-ins)";');
   });
 });
 

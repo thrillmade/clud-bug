@@ -1,4 +1,4 @@
-// `clud-bug lock`: put the 2 hooks in Claude Code's managed settings, which only an admin can change.
+// `clud-bug lock`: put the 2 hooks in Claude Code's managed settings, which take root to change.
 
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
@@ -20,6 +20,9 @@ export const HOOKS = {
   SubagentStop: [{ hooks: [{ type: 'command', command: 'clud-bug hook agent-finished || true' }] }],
 };
 const FILE = JSON.stringify({ hooks: HOOKS }, null, 2) + '\n';
+// What /status shows when Claude Code is using the file. Anything else, and it isn't.
+const IN_DROP = '"Enterprise managed settings (drop-ins)" or "(file + drop-ins)"';
+const IN_BASE = '"Enterprise managed settings (file)" or "(file + drop-ins)"';
 const GUIDE = 'https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks';
 
 // All that runs as root. It is given the folder, the file's text, and the owner, so that no file a
@@ -51,6 +54,8 @@ export interface Machine {
   /** The user who has to own what is locked. */
   owner: number;
   isRoot: boolean;
+  /** Where `wsl.exe -u root` gives root with no password. */
+  wsl: boolean;
   /** A person can type. */
   terminal: boolean;
   /** Runs sudo and returns its exit status. A quiet run shows nothing. */
@@ -61,10 +66,19 @@ export interface Machine {
 export const folderOn = (platform: NodeJS.Platform): string | null =>
   platform === 'darwin' ? '/Library/Application Support/ClaudeCode' : platform === 'linux' ? '/etc/claude-code' : null;
 
+const onWsl = () => ['/proc/version', '/proc/sys/kernel/osrelease'].some((path) => {
+  try {
+    return /microsoft/i.test(readFileSync(path, 'utf8'));
+  } catch {
+    return false;
+  }
+});
+
 export const machine = (): Machine => ({
   dir: folderOn(process.platform),
   owner: 0,
   isRoot: process.getuid?.() === 0,
+  wsl: onWsl(),
   terminal: !!process.stdin.isTTY,
   // By its whole path: another `sudo` earlier on the PATH would be handed the password.
   sudo: (args, quiet) => spawnSync('/usr/bin/sudo', args, { stdio: quiet ? 'ignore' : 'inherit' }).status,
@@ -87,7 +101,9 @@ function settingsAt(path: string): Settings | null {
   try {
     text = readFileSync(path, 'utf8');
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : { path, problem: 'unreadable', hooks: [] };
+    // A link to nothing is still there: whoever can make its target decides what Claude Code reads.
+    const gone = (e as NodeJS.ErrnoException).code === 'ENOENT' && !lstatSync(path, { throwIfNoEntry: false });
+    return gone ? null : { path, problem: 'unreadable', hooks: [] };
   }
   let json: any;
   try {
@@ -126,7 +142,7 @@ export function hooksSetUp(m: Machine): boolean {
 }
 
 /** Why someone other than root could change this, or some account couldn't read it, with what to do. */
-function loose(path: string, owner: number): string | null {
+function loose(path: string, owner: number, mustRead = true): string | null {
   let s;
   try {
     s = lstatSync(path, { throwIfNoEntry: false });
@@ -139,7 +155,7 @@ function loose(path: string, owner: number): string | null {
   const wrong =
     s.uid !== owner ? "isn't owned by root"
     : s.mode & 0o022 ? 'can be written by more than root'
-    : (s.mode & (mode & 0o005)) !== (mode & 0o005) ? "can't be read by every account"
+    : mustRead && (s.mode & (mode & 0o005)) !== (mode & 0o005) ? "can't be read by every account"
     : null;
   return wrong && `${path} ${wrong}. Fix: sudo chown root "${path}" && sudo chmod ${mode.toString(8)} "${path}"`;
 }
@@ -152,8 +168,8 @@ export function lock(argv: string[], m: Machine = machine()): void {
   const file = join(drop, 'clud-bug.json');
   const unlocked = (path: string) => [dir, ...(path.startsWith(drop) ? [drop] : []), path].flatMap((p) => loose(p, owner) ?? []);
 
-  /** What is wrong in the other files, and the user's copy. */
-  const rest = () => {
+  /** What is worth a note in the other files, and in the user's. `shows` is what /status has to say first. */
+  const rest = (shows: string) => {
     for (const s of managed(dir)) {
       if (s.path === file) continue;
       if (s.problem === 'unreadable') console.log(`${s.path} can't be read, so Claude Code skips it.`);
@@ -162,16 +178,21 @@ export function lock(argv: string[], m: Machine = machine()): void {
         console.log(`${s.path} has a different clud-bug hook, and both would run. Take that one out by hand.`);
       }
       const why = loose(s.path, owner);
-      if (why) console.log(`Claude Code obeys this file too: ${why}`);
+      if (why && !loose(s.path, owner, false)) console.log(why);
     }
     const user = settingsAt(m.userSettings);
-    if (user && cludBug(user).length) console.log(`${m.userSettings} has the hooks too. That copy can go; clud-bug didn't change it.`);
+    if (user && cludBug(user).length) console.log(`${m.userSettings} has the hooks too. That copy can go once /status shows ${shows}; clud-bug didn't change it.`);
+    if (m.wsl) console.log('On WSL, `wsl.exe -u root` gives root with no password, so an agent can still undo this.');
   };
 
-  /** Said in place of "locked": with this in a managed file, no hook runs. */
-  const off = () => {
-    const paths = managed(dir).filter((s) => s.off).map((s) => s.path);
-    return paths.length ? `not locked: "disableAllHooks" is true in ${paths.join(' and ')}, so the hooks don't run until it's taken out` : null;
+  /** Said in place of "locked": another file someone could change, or one that turns every hook off. */
+  const notLocked = () => {
+    const files = managed(dir);
+    const why = files.flatMap((s) => (s.path === file ? [] : loose(s.path, owner, false) ?? []));
+    const off = files.filter((s) => s.off).map((s) => s.path);
+    if (off.length) why.push(`"disableAllHooks" is true in ${off.join(' and ')}, so the hooks don't run until it's taken out`);
+    if (!why.length) return null;
+    return why.length === 1 ? `not locked: ${why[0]}` : `not locked:\n${why.map((w) => `- ${w}`).join('\n')}`;
   };
 
   const before = settingsAt(file);
@@ -179,9 +200,10 @@ export function lock(argv: string[], m: Machine = machine()): void {
   const holding = OURS.map((o) => locked.find((s) => s.hooks.some((h) => isDeepStrictEqual(o, h))));
   // Its own file has to be right too, if there is one: older hooks there would run beside the new.
   if (holding.every(Boolean) && !loose(drop, owner) && (!before || (before.text === FILE && !unlocked(file).length))) {
-    const stopped = off();
-    if (!stopped) console.log(`Already locked: the 2 hooks are in ${[...new Set(holding.map((s) => s!.path))].join(' and ')}. Nothing changed.`);
-    rest();
+    const stopped = notLocked();
+    const paths = [...new Set(holding.map((s) => s!.path))];
+    if (!stopped) console.log(`Already locked: the 2 hooks are in ${paths.join(' and ')}. Nothing changed.`);
+    rest(paths.every((p) => !p.startsWith(drop)) ? IN_BASE : IN_DROP);
     if (stopped) throw new Error(stopped);
     return;
   }
@@ -200,12 +222,12 @@ export function lock(argv: string[], m: Machine = machine()): void {
   ];
   if (wrong.length) throw new Error(`not locked:\n${wrong.map((w) => `- ${w}`).join('\n')}`);
 
-  const stopped = off();
+  const stopped = notLocked();
   console.log(stopped ? `Wrote ${file}` : `Locked. The 2 hooks are in ${file}`);
   if (before && before.text !== FILE) console.log('It replaced what that file held before.');
   console.log(`To undo: sudo rm "${file}". Do that before you uninstall clud-bug: hooks that can't find it refuse every push and merge.`);
-  console.log('To see it, type /status in Claude Code: "Setting sources" names "Enterprise managed settings".');
+  console.log(`Restart Claude Code, then type /status: "Setting sources" has to show ${IN_DROP}.`);
   if (free) console.log('sudo asks for no password here, so an agent can undo this.');
-  rest();
+  rest('that');
   if (stopped) throw new Error(stopped);
 }

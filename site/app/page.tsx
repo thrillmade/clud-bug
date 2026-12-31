@@ -135,7 +135,7 @@ export default function Home() {
           <h2>Install</h2>
           <p>clud-bug runs on your machine, inside Claude Code. It never calls a model itself.</p>
           <p>
-            <code>clud-bug lock</code> sets up its 2 hooks where only an admin can remove them.
+            <code>clud-bug lock</code> sets up its 2 hooks where your own settings can&rsquo;t turn them off.
           </p>
         </div>
         <div>

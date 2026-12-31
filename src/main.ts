@@ -24,7 +24,7 @@ usage:
   clud-bug init [--lands <branch>]
       Write the settings file.
   clud-bug lock
-      Set up the 2 hooks where only an admin can remove them.`;
+      Set up the 2 hooks in Claude Code's managed settings. Asks for sudo.`;
 const UPGRADING = 'https://github.com/thrillmade/clud-bug/blob/main/CHANGELOG.md#upgrading-from-an-older-version';
 // Commands and flags of the versions before 2.0, so that each gets an answer and not a parse error.
 const GONE = new Set(['add', 'audit', 'build-bundle', 'config', 'configure-github', 'edit-workflow', 'eval', 'list', 'post-check-run', 'post-inline-threads', 'refresh', 'remove', 'render', 'resolve-threads', 'review-done', 'review-prompt', 'select-review-event', 'update', 'update-skill-usage', 'usage', '--spec-version']);
