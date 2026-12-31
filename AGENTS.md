@@ -15,10 +15,10 @@ Finished work goes into `dev`, through clud-bug itself. When a piece is finished
 A change that decides something says why, in `docs/decisions-branches/<branch>.md`: what was decided, the reason, what else was considered, and what follows from it. [logmind](https://logmind.dev) writes the entry:
 
 ```bash
-logmind log --no-commit "what" -r "why" -a "what else was considered" -i "what follows"
+logmind log --no-commit --no-interactive "what" -r "why" -a "what else was considered" -i "what follows"
 ```
 
-Commit that file by name, with your own files. Without `--no-commit`, logmind commits every changed file in the folder. `logmind timeline` prints the history.
+Commit that file by name, with your own files. Without `--no-commit`, logmind commits every changed file in the folder. `logmind timeline --full` prints the history. `logmind log` also warns about links to `docs/timeline.md`, a page that's gone. Ignore those.
 
 ## Project Overview
 

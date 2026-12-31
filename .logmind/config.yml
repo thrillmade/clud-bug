@@ -4,10 +4,8 @@
 
 # Git integration
 git:
-  # Auto-commit the decision after `logmind log`. Stages ONLY the decision
-  # log and its companion files (file-structure.md, decisions-archive.md
-  # if rotated). Use `logmind log ... --stage all` to stage everything in
-  # the working tree (the pre-v0.1.2 behavior).
+  # Commit after `logmind log`. That takes every changed file in the folder,
+  # so use `--no-commit`, as AGENTS.md says.
   auto_commit: true
 
   # Never push by itself.
