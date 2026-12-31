@@ -95,7 +95,7 @@ The text says something blocks when the word "block" is left in it, in any case,
 
 `land` fetches first and judges what GitHub has now. It takes `--merge` (it squashes otherwise), `--subject`, `--body-file`, and `--owner`.
 
-All 4 commands fetch every branch first, in a clone of 1 branch too. When `review` can't, it says so and goes by the copy here. A repository with no `origin` has nothing to fetch. Whatever your git settings say, that fetch changes nothing but origin's copies of branches (`refs/remotes/origin/*`), and drops the copies of branches deleted on GitHub. It also drops other refs kept under `refs/remotes/origin/`, such as pull requests, and your next `git fetch` brings them back. It gets no more history: where a shallow clone's history is too short, run `git fetch --unshallow`.
+`review`, `land`, `check`, and `init` fetch every branch first, in a clone of 1 branch too. When `review` can't, it says so and goes by the copy here. A repository with no `origin` has nothing to fetch. Whatever your git settings say, that fetch changes nothing but origin's copies of branches (`refs/remotes/origin/*`), and drops the copies of branches deleted on GitHub. It also drops other refs kept under `refs/remotes/origin/`, such as pull requests, and your next `git fetch` brings them back. It gets no more history: where a shallow clone's history is too short, run `git fetch --unshallow`.
 
 A fetch gets 5 minutes and every other git command 20 seconds. A git command that is stopped ends the run with what stopped it, and is never read as a no; only `review`'s fetch may fail.
 
@@ -119,14 +119,52 @@ It merges the exact commit it checked. It never uses `--admin` or `--auto`. A pu
 
 It prints what the hook couldn't save about the reviews it lands. If the note can't be written, `land` says what to run. Run again on a merged pull request, it writes a missing note, and only if the review holds up.
 
-## The other 2 commands
+## `check` and `init`
 
 - `clud-bug check` lists the commits on the landing branch since `since` that have no record, and who wrote each. It follows first parents, skips commits that change no files, and exits 1 if any are left. This finds work merged with GitHub's button or from another machine.
-- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped. Where origin has no such branch, it prints the command that makes one from the branch origin says is its default. If origin doesn't say, it prints no command, only what to make. It names what an older clud-bug left in the repository (a git `pre-push` hook, `.github/workflows/clud-bug-*.yml`, and a hook in `.claude/settings.json`) and says what to do with each. It deletes none of them.
+- `clud-bug init [--lands <branch>]` writes the 3 settings and nothing else, with `since` at that branch's commit on origin. It replaces an older settings file that has no `since`, keeping `risky` from whichever file has it (both, if they differ, and it says so) and naming what it dropped. Where origin has no such branch, it prints the command that makes one from the branch origin says is its default. If origin doesn't say, it prints no command, only what to make. It names what an older clud-bug left in the repository (a git `pre-push` hook, `.github/workflows/clud-bug-*.yml`, and a hook in `.claude/settings.json`) and says what to do with each. It deletes none of them. It ends by naming `clud-bug lock` if this computer doesn't have the [2 hooks](#hooks).
 
 ## Hooks
 
-Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn't put them there itself.
+Set them up once for every project, in your own terminal:
+
+```bash
+clud-bug lock
+```
+
+It works on macOS, Linux, and WSL. It asks `sudo` to write 1 file, `clud-bug.json`, in Claude Code's managed settings, which take root to change:
+
+| Computer | File | Who can undo it |
+|---|---|---|
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.d/clud-bug.json` | Whoever has an admin password |
+| Linux | `/etc/claude-code/managed-settings.d/clud-bug.json` | Whoever has an admin password |
+| WSL | `/etc/claude-code/managed-settings.d/clud-bug.json` | Anyone, agents included: `wsl.exe -u root` asks for no password |
+
+- You type your password to `sudo`, and clud-bug never sees it. What runs as root is a short shell script, `AS_ROOT` in [`src/lock.ts`](../src/lock.ts), that writes this file.
+- It covers every account on the computer. On an account without `clud-bug` on its `PATH`, every push and merge in Claude Code is refused.
+- Claude Code on the web doesn't read it.
+- Your own settings can't remove these hooks or turn them off. On macOS and Linux, no agent can without the password. On WSL one can.
+- Restart Claude Code, then type `/status`. Its "Setting sources" line has to show `Enterprise managed settings (drop-ins)` or `(file + drop-ins)`, or a list ending in `, merged` that names `file`. `(file)` is enough only when the hooks are in `managed-settings.json` itself. With anything else, such as `(remote)` or `(plist)`, Claude Code isn't using this file, hooks included. Claude Code older than 2.1.83 doesn't read it either.
+- If your own settings hold the same hooks, each still runs once. That copy can go once `/status` shows one of those.
+- It never edits or deletes another file. It names a managed file that holds a different clud-bug hook, which you take out by hand.
+- It fails, and names the file, where another managed file can be changed without root, or one has `"disableAllHooks": true`, which stops every hook.
+- Run again, it changes nothing and asks for no password if both current hooks are already in managed files that every account can read and only root can change, the folders too, and its own file, if it's there, is just as it writes it. Otherwise it writes its file again.
+
+To undo it, delete the file. There is no command for that, so that removing it takes you. Do it before you uninstall clud-bug: hooks that can't find clud-bug refuse every push and merge.
+
+```bash
+sudo rm "/Library/Application Support/ClaudeCode/managed-settings.d/clud-bug.json"  # macOS
+sudo rm /etc/claude-code/managed-settings.d/clud-bug.json                           # Linux and WSL
+```
+
+### What the lock doesn't do
+
+- It keeps the hooks in place, not the `clud-bug` program they run. That sits where you, and so an agent, can change it.
+- Where `sudo` asks for no password, an agent can undo it.
+- If your company sends Claude Code its settings from a server or through device management, Claude Code by default ignores this file, hooks included.
+- It doesn't check the folders above `ClaudeCode` or `claude-code`, or macOS access lists.
+
+### What the hooks do
 
 - **When an agent finishes** (`SubagentStop`, `clud-bug hook agent-finished`): saves the answer if its brief had a review number. Otherwise it does nothing.
 - **Before a merge or a push** (`PreToolUse` on `Bash`, `Monitor`, and GitHub's merge tools, `clud-bug hook before-command`): in a repository that is switched on, a merge of any pull request or a push to the landing branch is refused with "use clud-bug land". So is a command whose target it can't tell, and one it crashes on. A folder it can't tell matters only when the command starts in a switched-on repository.
@@ -140,9 +178,15 @@ Both belong in `~/.claude/settings.json`, once for every project. clud-bug doesn
   - A clone that is shallow, has 1 branch, or hasn't fetched may not know that the repository is switched on. When nothing in it says so, the hook asks GitHub about a merge, and about a push to `dev`, and nothing else. If GitHub can't be asked, both pass. A push also passes if GitHub isn't the host, which has to have `github` in its name. The questions for 1 command get 12 seconds in all. Where the settings file on GitHub isn't a JSON object, the command is refused, with the file and branch named, if "since" is in it. Without that, the branch was never switched on.
   - For a merge in another repository it asks GitHub, looking at `dev` and at the branch the default branch names. If GitHub can't be asked, the merge is refused. A push to another repository's address isn't judged: it passes without asking.
 
-This needs clud-bug 2.0.0 or later. Paste this into the settings, merged with any hooks already there. `clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.
+`clud-bug` has to be on the `PATH`. `onFailure` needs Claude Code 2.1.295 or later; with it, a check that runs past 30 seconds blocks the command too.
 
 The first command starts clud-bug only when the event mentions push, merge, or graphql, so a missing or broken clud-bug refuses those and nothing else.
+
+### Without the admin password, or on Windows
+
+Paste this into `~/.claude/settings.json`, merged with any hooks already there. It needs clud-bug 2.0.0 or later. An agent running as you can take it out again.
+
+`lock` doesn't run on Windows. The hooks call `/bin/sh`, so they need a shell that has it, and clud-bug isn't tested on Windows.
 
 ```json
 {

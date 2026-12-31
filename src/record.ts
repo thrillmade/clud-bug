@@ -303,7 +303,7 @@ export interface Review {
   reason: Reason | null;
 }
 
-const NO_ANSWER = "no answer yet; if it did answer, the hooks aren't set up: https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks";
+const NO_ANSWER = "no answer yet; if it did answer, the hooks aren't set up (clud-bug lock): https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks";
 
 /** Every review this repository holds. */
 export function listReviews(repo: string): Review[] {

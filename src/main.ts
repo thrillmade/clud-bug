@@ -8,6 +8,7 @@ import { check, init } from './admin.js';
 import { beforeCommand } from './guard.js';
 import { agentFinished } from './hook.js';
 import { land } from './land.js';
+import { lock } from './lock.js';
 import { type Brief, type Finding, listReviews, marker, nameOf, openIn, problems, type Reason, readBrief, readReview, recordDir, reviewOf, write } from './record.js';
 import { coverage, covers, diffArgs, fetch, REPAIRS, git, gitOut, isAncestor, namedRisks, needsReason, readSettings, topLevel } from './repo.js';
 
@@ -21,7 +22,9 @@ usage:
   clud-bug check
       List the commits that landed with no record.
   clud-bug init [--lands <branch>]
-      Write the settings file.`;
+      Write the settings file.
+  clud-bug lock
+      Set up the 2 hooks in Claude Code's managed settings. Asks for sudo.`;
 const UPGRADING = 'https://github.com/thrillmade/clud-bug/blob/main/CHANGELOG.md#upgrading-from-an-older-version';
 // Commands and flags of the versions before 2.0, so that each gets an answer and not a parse error.
 const GONE = new Set(['add', 'audit', 'build-bundle', 'config', 'configure-github', 'edit-workflow', 'eval', 'list', 'post-check-run', 'post-inline-threads', 'refresh', 'remove', 'render', 'resolve-threads', 'review-done', 'review-prompt', 'select-review-event', 'update', 'update-skill-usage', 'usage', '--spec-version']);
@@ -209,6 +212,7 @@ async function main([command, ...rest]: string[]): Promise<void> {
   if (command === 'land') return land(rest);
   if (command === 'check') return check(rest);
   if (command === 'init') return init(rest);
+  if (command === 'lock') return lock(rest);
   throw new Error(`there is no command "${command}".\n\n${USAGE}`);
 }
 
