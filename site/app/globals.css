@@ -1,1063 +1,156 @@
-/* Clud Bug — A Field Guide. Vintage entomology / naturalist aesthetic. */
+/* clud-bug, a field guide. 1 serif for words, 1 mono for what a machine wrote.
+   Green is Beetle and amber is Wasp. Nothing else has a color. */
 
 :root {
-  /* Paper & ink */
-  --paper: #f3ecda;
-  --paper-warm: #ebe2cc;
-  --paper-shadow: #d8cdb0;
-  --ink: #2b2418;
-  --ink-soft: #6b5a40;
-  --ink-faint: #7e6840;  /* darkened from #a99576 for WCAG AA contrast on cream paper */
+  color-scheme: light dark;
 
-  /* Accents — palette taken from the clud-bug emoji itself
-     (green caterpillar, orange head, on warm cream).
-     --leaf is the primary accent; --citrus the secondary highlight;
-     --crimson reserved for "critical" semantic only. */
-  --leaf:        #5a8a2e;   /* primary accent */
-  --leaf-soft:   #8aab5e;
-  --citrus:      #d97a2e;   /* secondary highlight + hover */
-  --moss:        #4a5c30;
-  --crimson:     #8a1f1f;   /* reserved: critical-issue badge only */
-  --crimson-soft: #b85454;
+  --ground: light-dark(oklch(0.952 0.012 125), oklch(0.185 0.012 150));
+  --plate: light-dark(oklch(0.988 0.005 120), oklch(0.225 0.014 150));
+  --ink: light-dark(oklch(0.225 0.022 150), oklch(0.94 0.012 120));
+  --quiet: light-dark(oklch(0.42 0.02 145), oklch(0.865 0.014 125));
+  --rule: light-dark(oklch(0.86 0.014 130), oklch(0.32 0.016 150));
 
-  /* Type */
-  --display: var(--font-display), 'Fraunces', 'Cormorant Garamond', Georgia, serif;
-  --body: var(--font-body), 'EB Garamond', Georgia, serif;
-  --mono: var(--font-mono), 'JetBrains Mono', ui-monospace, monospace;
+  --beetle: light-dark(oklch(0.66 0.13 148), oklch(0.64 0.13 150));
+  --wasp: light-dark(oklch(0.81 0.155 82), oklch(0.79 0.15 80));
+  --drawn-line: light-dark(oklch(0.225 0.022 150), oklch(0.9 0.012 120));
+  --drawn-dark: light-dark(oklch(0.27 0.022 150), oklch(0.14 0.012 150));
+  --drawn-light: light-dark(oklch(0.99 0.01 120), oklch(0.45 0.02 150));
 
-  /* Spacing */
-  --col: 38rem;
-  --margin: 14rem;
+  --serif: var(--font-serif), Georgia, serif;
+  --mono: var(--font-mono), ui-monospace, monospace;
 
-  /* Hairlines */
-  --rule: 1px solid var(--ink-faint);
-  --rule-bold: 1px solid var(--ink);
+  --edge: round(clamp(20px, 5vw, 96px), 4px);
+  --beat: round(clamp(88px, 11vw, 176px), 8px);
 }
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-html, body {
-  background: var(--paper);
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  background: var(--ground);
   color: var(--ink);
-  font-family: var(--body);
-  font-size: 19px;
-  line-height: 1.55;
-  font-feature-settings: 'liga', 'kern', 'onum';
-  text-rendering: optimizeLegibility;
+  font: 400 18px/28px var(--serif);
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding-inline: var(--edge);
 }
 
-/* Subtle warm paper grain via SVG noise. Layered behind everything. */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.17 0 0 0 0 0.14 0 0 0 0 0.09 0 0 0 0.07 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
-  mix-blend-mode: multiply;
-  opacity: 0.55;
+h1, h2, h3 { font-weight: 400; text-wrap: balance; }
+p { text-wrap: pretty; }
+code, kbd, samp, pre { font-family: var(--mono); font-variant-ligatures: none; font-feature-settings: 'calt' 0; }
+:not(pre) > code { font-size: 0.88em; }
+b { font-weight: 600; }
+ul { list-style: none; }
+
+a { color: inherit; text-decoration-line: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: var(--quiet); }
+@media (hover: hover) { a:hover { color: var(--quiet); } }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 2px; }
+
+.folio { display: flex; justify-content: space-between; font-size: 16px; line-height: 24px; color: var(--quiet); }
+.folio a { display: inline-block; padding-block: 12px; text-decoration: none; }
+@media (hover: hover) { .folio a:hover { color: var(--ink); } }
+header.folio { padding-top: 12px; }
+footer.folio { margin-top: var(--beat); padding-bottom: 20px; align-items: center; }
+
+/* The opening, and the steps: what happened on the left, the thing itself on the right */
+
+h1 {
+  padding-top: round(clamp(24px, 5vw, 80px), 8px);
+  font-size: round(clamp(36px, 5.6vw, 96px), 4px);
+  line-height: 1.06;
+  letter-spacing: -0.022em;
 }
-
-/* Sepia vignette around the edges, like an old book scan. */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(ellipse at center, transparent 55%, rgba(43, 36, 24, 0.15) 100%);
-}
-
-main { position: relative; z-index: 1; }
-
-/* ─────────────────── PAGE LAYOUT ─────────────────── */
-
-.page {
-  max-width: 78rem;
-  margin: 0 auto;
-  padding: 4rem 2.5rem 6rem;
-}
-
-/* Folio header — like the corner of a journal page */
-.folio {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  border-bottom: var(--rule);
-  padding-bottom: 0.75rem;
-  margin-bottom: 4.5rem;
-}
-
-.folio span:first-child { font-style: italic; text-transform: none; letter-spacing: 0.05em; }
-
-/* ─────────────────── HERO / FRONTISPIECE ─────────────────── */
-
-.hero {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-  padding-bottom: 5rem;
-  margin-bottom: 5rem;
-  border-bottom: var(--rule);
-  position: relative;
-}
-
-@media (min-width: 900px) {
-  .hero { grid-template-columns: 16rem 1fr; gap: 3.5rem; align-items: start; }
-}
-
-/* Left margin: plate number + scuttling bug */
-.plate {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  position: relative;
-}
-
-.plate-number {
-  display: block;
-  font-family: var(--display);
-  font-size: 2.2rem;
-  font-style: italic;
-  font-weight: 300;
-  color: var(--ink);
-  letter-spacing: -0.02em;
-  margin-bottom: 0.25rem;
-  font-variation-settings: 'WONK' 1;
-  /* "№ I" is a single visual unit. Without nowrap, the mobile flex layout
-     (≤600px) gives this element a small allocated width and wraps at the
-     space, splitting the № onto its own line above the I. */
-  white-space: nowrap;
-}
-
-.plate-label { display: block; }
-
-
-.bug-pin {
-  font-size: 3.5rem;
-  display: inline-block;
-  margin-top: 1.25rem;
-  transform-origin: 60% 80%;
-  /* Default resting tilt (the scuttle/twitch keyframes layer on top of
-     this via the rotate property). */
-  rotate: -12deg;
-  /* Three independent animations using individual transform properties
-     — these compose, unlike multiple `transform` animations.
-       breathe: continuous 4s scale wobble (the heartbeat).
-       twitch:  brief head-tilt every 9s.
-       scuttle: long-rest traverse every 22s. */
-  animation:
-    breathe 4s ease-in-out infinite,
-    twitch  9s ease-in-out infinite,
-    scuttle 22s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-/* The "breathing" pulse — a 2% scale wobble mimicking respiration. */
-@keyframes breathe {
-  0%, 100% { scale: 1; }
-  50%      { scale: 1.02; }
-}
-
-/* Most of the cycle is rest; the bug perks up briefly every nine seconds. */
-@keyframes twitch {
-  0%, 92%, 100% { rotate: -12deg; }
-  95% { rotate: -9deg; }
-  97% { rotate: -13deg; }
-}
-
-/* The traverse — long rest, easy symmetric scuttle, long rest. */
-@keyframes scuttle {
-  0%, 88%, 100% { translate: 0 0; }
-  92% { translate: 0.25rem 0; }
-  94% { translate: 0.45rem 0; }
-  96% { translate: 0.25rem 0; }
-  98% { translate: 0 0; }
-}
-
-/* Right column: title, subtitle, install */
-.title {
-  font-family: var(--display);
-  font-weight: 300;
-  font-size: clamp(3.5rem, 8vw, 6.5rem);
-  line-height: 0.92;
-  letter-spacing: -0.035em;
-  color: var(--ink);
-  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 0;
-}
-
-.title em {
-  font-style: italic;
-  color: var(--leaf);
-  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 1;
-}
-
-.subtitle {
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 1.4rem;
-  font-weight: 300;
-  color: var(--ink-soft);
-  margin-top: 1.5rem;
-  max-width: 36rem;
-  letter-spacing: 0.005em;
-}
-
-.binomial {
-  display: block;
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 1rem;
-  color: var(--ink-faint);
-  margin-top: 0.4rem;
-  letter-spacing: 0.04em;
-}
-
-.install-box {
-  margin-top: 3rem;
-  display: inline-flex;
-  align-items: center;
-  background: var(--paper-warm);
-  border: var(--rule-bold);
-  padding: 1rem 1.5rem;
-  font-family: var(--mono);
-  font-size: 1.05rem;
-  color: var(--ink);
-  position: relative;
-  box-shadow: 0.5rem 0.5rem 0 var(--paper-shadow);
-}
-
-.install-box::before {
-  content: '$';
-  margin-right: 0.85rem;
-  color: var(--leaf);
-  font-weight: 600;
-}
-
-.actions {
-  display: flex;
-  gap: 1.5rem;
-  margin-top: 1.75rem;
-  align-items: center;
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 1.05rem;
-}
-
-.actions a {
-  color: var(--ink);
-  text-decoration: none;
-  border-bottom: 1px solid var(--ink);
-  padding-bottom: 0.1rem;
-  transition: color 0.2s;
-}
-
-.actions a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-.actions .sep { color: var(--ink-faint); font-style: normal; font-family: var(--mono); }
-
-/* ─────────────────── HERO CTA STACK (App-first) ─────────────────── */
-
-.cta-stack {
-  margin-top: 2.25rem;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-}
-
-/* Primary CTA — bold, leaf-green pin against cream paper. The single most
-   important affordance on the page; sized and weighted accordingly. */
-.cta-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  padding: 1rem 1.6rem;
-  background: var(--leaf);
-  color: var(--paper);
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 1.25rem;
-  font-weight: 500;
-  letter-spacing: 0.005em;
-  text-decoration: none;
-  border: 1px solid var(--moss);
-  box-shadow: 0.5rem 0.5rem 0 var(--paper-shadow);
-  transition: background 0.2s, transform 0.15s, box-shadow 0.2s;
-}
-
-.cta-primary:hover {
-  background: var(--moss);
-  transform: translate(-2px, -2px);
-  box-shadow: 0.7rem 0.7rem 0 var(--paper-shadow);
-}
-
-.cta-primary:active {
-  transform: translate(2px, 2px);
-  box-shadow: 0.2rem 0.2rem 0 var(--paper-shadow);
-}
-
-.cta-glyph {
-  font-family: var(--mono);
-  font-style: normal;
-  font-weight: 700;
-  font-size: 1.1rem;
+h2 {
+  font-size: round(clamp(36px, 3.6vw, 56px), 4px);
   line-height: 1;
+  letter-spacing: -0.018em;
 }
+h3 { font-size: 28px; line-height: 32px; letter-spacing: -0.01em; }
 
-.cta-fineprint {
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 0.95rem;
-  color: var(--ink-soft);
-  max-width: 36rem;
-  line-height: 1.5;
-}
+.step { margin-top: var(--beat); }
+.step.first { margin-top: 24px; }
+.step > :last-child { min-width: 0; margin-top: 32px; }
+.note p, .why { max-width: 24em; color: var(--quiet); }
+.note p { margin-top: 16px; }
+.first .note { margin-top: 48px; }
 
-.cta-fineprint a {
-  color: var(--ink);
-  text-decoration: none;
-  border-bottom: 1px dotted var(--ink-faint);
-  transition: color 0.2s, border-bottom-color 0.2s;
-}
-
-.cta-fineprint a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-.cta-fineprint .sep { color: var(--ink-faint); font-family: var(--mono); font-style: normal; }
-
-/* Demoted self-hosted link. Smaller, faded — it's the alternative path,
-   not the primary one. App-first means the workflow gets the secondary
-   visual weight. */
-.cta-secondary {
-  font-size: 0.85rem;
-  color: var(--ink-faint);
-  margin-top: -0.15rem;
-}
-.cta-secondary a {
-  color: var(--ink-faint);
-  border-bottom: 1px dotted var(--ink-faint);
-}
-.cta-secondary a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-
-/* ─────────────────── SECTION SHELL ─────────────────── */
-
-.section { margin-bottom: 5rem; }
-
-.section-head {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.5rem;
-  margin-bottom: 2rem;
-  padding-bottom: 0.75rem;
-  border-bottom: var(--rule);
-}
-
-@media (min-width: 900px) {
-  .section-head { grid-template-columns: 16rem 1fr; gap: 3.5rem; align-items: end; }
-}
-
-.section-num {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-
-.section-title {
-  font-family: var(--display);
-  font-style: italic;
-  font-weight: 300;
-  font-size: 2.6rem;
-  line-height: 1;
-  color: var(--ink);
-  letter-spacing: -0.015em;
-}
-
-.section-body {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-}
-
-/* Grid children default to min-width: auto, which means a wide child (like a
-   <pre> with long lines) can push the cell — and the page — beyond the
-   viewport even though the grid template said 1fr. Forcing min-width: 0
-   lets the cell shrink so any inner overflow scrolls inside the child
-   rather than spilling out horizontally. */
-.section-body > * { min-width: 0; }
-
-@media (min-width: 900px) {
-  .section-body { grid-template-columns: 16rem 1fr; gap: 3.5rem; align-items: start; }
-}
-
-.marginalia {
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 0.95rem;
-  color: var(--ink-soft);
-  border-left: var(--rule);
-  padding-left: 1rem;
-  line-height: 1.45;
-}
-
-@media (max-width: 899px) {
-  /* No top rule on the mobile marginalia: the section-head already has a
-     border-bottom, and stacking another rule directly under it produces
-     visible double dividers. Use a hairline accent instead. */
-  .marginalia {
-    border-left: none;
-    padding-left: 0;
-    padding-top: 0.5rem;
-    margin-bottom: 1.25rem;
-    color: var(--ink-soft);
+@media (min-width: 1000px) {
+  .step {
+    display: grid;
+    grid-template: auto 1fr / minmax(0, 4fr) minmax(0, 9fr);
+    column-gap: round(5vw, 8px);
   }
+  .step.first { margin-top: 56px; }
+  .first .note { margin-top: 72px; }
+  .step > :last-child { grid-area: 1 / 2 / span 2; margin-top: 0; }
+  .note { position: sticky; top: 40px; align-self: start; }
 }
 
-.section-prose { max-width: var(--col); }
-.section-prose p { margin-bottom: 1.1em; }
-/* Removed: text-indent on p+p. Single-paragraph sections looked off relative
-   to multi-paragraph ones. Margin-only separation reads consistently across
-   all section variants. */
-.section-prose strong { font-weight: 600; color: var(--ink); }
-/* Inline code anywhere in body content (prose, marginalia, observation).
-   Mono fonts ship visually larger than serif body text; without this the
-   inline tokens overpower their surroundings. Applies to every `code` that
-   isn't inside a `pre` (terminal blocks have their own scaling). */
-:where(.section-prose, .section-prose-lead, .marginalia, .observation, .actions, .specimen-desc, .specimens-footer) code {
-  font-family: var(--mono);
-  font-size: 0.86em;
-  background: var(--paper-warm);
-  padding: 0.1em 0.4em;
-  border: 1px dotted var(--ink-faint);
-  white-space: nowrap;
-}
+.plate { --pad: round(clamp(16px, 3vw, 40px), 4px); background: var(--plate); border-radius: 4px; container-type: inline-size; }
+.plate > * + * { border-top: 1px solid var(--rule); }
+.plate pre { padding: var(--pad); }
 
-/* ─────────────────── SPECIMENS (the three baseline skills) ─────────────────── */
+/* The longest line has 53 characters, each 0.6em wide. */
+.diff { font-size: clamp(12px, round(down, calc((100cqi - 2 * var(--pad)) / 32), 0.5px), 26px); line-height: 1.75; }
+.diff code > * { display: block; padding-left: 6ch; text-indent: -6ch; text-decoration: none; white-space: pre-wrap; }
+.diff del { color: var(--quiet); }
 
-.specimens {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2.5rem;
-}
+.plate .run { padding-block: max(16px, 0.6 * var(--pad)); }
+.run { font-size: 13px; line-height: 20px; white-space: normal; }
+@media (min-width: 700px) { .run { font-size: 15px; line-height: 24px; } }
+.run kbd { display: block; font-weight: 600; }
+.run kbd::before, .command kbd::before { content: '$ '; color: var(--quiet); }
+.run samp { display: block; margin-top: 12px; color: var(--quiet); }
+.run samp > span { display: block; }
+.run b, .diff b { color: var(--ink); font-weight: 700; }
+.finding { position: relative; margin-top: 12px; padding-left: 36px; }
+.mark { position: absolute; left: 0; top: 0; width: 24px; height: auto; }
 
-@media (min-width: 900px) {
-  /* 2x2 at desktop. Four cards in a single row crushes specimen-desc to
-     unreadable widths; two columns gives each example room to breathe. */
-  .specimens { grid-template-columns: repeat(2, 1fr); gap: 2rem; }
-}
+/* The reviewers, on the line they both found */
 
-/* Lead paragraph that frames the specimens grid (skills as the moat). */
-.section-prose-lead {
-  font-family: var(--body);
-  font-size: 1.05rem;
-  color: var(--ink-soft);
-  margin-bottom: 2rem;
-  max-width: var(--col);
-  line-height: 1.55;
-}
-.section-prose-lead em {
-  font-style: italic;
-  color: var(--leaf);
-}
+.scene { overflow: clip; }
+.scene .diff { padding-bottom: 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--pad); padding: 0 var(--pad) var(--pad); }
+.insect { display: block; width: 100%; max-width: 320px; height: auto; margin: 0 auto 24px; rotate: 16deg; }
+article + article .insect { rotate: -16deg; }
+h3 + p { margin-top: 4px; }
+.brief { display: block; margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--quiet); }
 
-/* Footer line under the specimens grid mentioning the always-pinned
-   baselines + skills.sh. Smaller and faded so it doesn't compete with
-   the above-the-fold custom-skills story. */
-.specimens-footer {
-  margin-top: 2rem;
-  font-family: var(--body);
-  font-size: 0.92rem;
-  color: var(--ink-soft);
-  font-style: italic;
-  line-height: 1.55;
-  max-width: var(--col);
-}
-.specimens-footer a {
-  color: inherit;
-  border-bottom: 1px dotted var(--ink-faint);
-  text-decoration: none;
-}
-.specimens-footer a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
+/* Install */
 
-.specimen {
-  background: var(--paper-warm);
-  border: var(--rule);
-  padding: 1.75rem;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-}
+.command { font-size: round(clamp(20px, 3.4vw, 44px), 2px); line-height: 1.2; user-select: all; }
+.command kbd::before { user-select: none; }
+.command + h3 { margin-top: 56px; }
+ul { margin-top: 16px; }
+li { padding-block: 10px; border-top: 1px solid var(--rule); }
+.next { display: inline-block; margin-top: 24px; padding-block: 8px; font-size: 22px; }
 
-.specimen::before {
-  content: '';
-  position: absolute;
-  top: -1px; left: -1px; right: -1px; bottom: -1px;
-  border: 1px dashed var(--ink-faint);
-  margin: 4px;
-  pointer-events: none;
-}
+/* Privacy */
 
-.specimen-tag {
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  margin-bottom: 0.5rem;
-}
+.doc { max-width: 44em; }
+.doc h2 { margin-top: 72px; font-size: 28px; line-height: 32px; letter-spacing: -0.01em; }
+.doc p, .doc ul { margin-top: 20px; }
+.doc li { padding-block: 12px; }
+.doc strong { font-weight: 600; }
+.lede { font-size: 22px; line-height: 32px; }
+.table { margin-top: 24px; overflow-x: auto; }
+table { width: 100%; min-width: 560px; border-collapse: collapse; }
+th, td { padding: 12px 24px 12px 0; border-top: 1px solid var(--rule); text-align: left; vertical-align: top; }
+thead th { border-top: 0; font-weight: 400; color: var(--quiet); }
+td:first-child { white-space: nowrap; }
 
-.specimen-name {
-  font-family: var(--display);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 1.4rem;
-  color: var(--ink);
-  margin-bottom: 0.85rem;
-  line-height: 1.1;
-}
+/* Off the path: they notice you. */
 
-.specimen-desc {
-  font-family: var(--body);
-  font-size: 0.98rem;
-  color: var(--ink-soft);
-  flex-grow: 1;
-}
-
-.specimen-pin {
-  margin-top: 1.25rem;
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--ink-faint);
-  letter-spacing: 0.05em;
-}
-
-/* ─────────────────── HOWTO (Install → Authorize → Reviews land) ─────────────────── */
-
-.howto {
-  list-style: none;
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2rem;
-  max-width: var(--col);
-}
-
-@media (min-width: 900px) {
-  .howto { grid-template-columns: repeat(3, 1fr); gap: 1.75rem; max-width: none; }
-}
-
-.howto-step {
-  position: relative;
-  padding: 1.5rem 1.5rem 1.5rem 1.75rem;
-  background: var(--paper-warm);
-  border: var(--rule);
-  display: flex;
-  flex-direction: column;
-}
-
-.howto-step::before {
-  content: '';
-  position: absolute;
-  top: -1px; left: -1px; right: -1px; bottom: -1px;
-  border: 1px dashed var(--ink-faint);
-  margin: 4px;
-  pointer-events: none;
-}
-
-.howto-num {
-  font-family: var(--display);
-  font-style: italic;
-  font-weight: 300;
-  font-size: 2.4rem;
-  line-height: 1;
-  color: var(--leaf);
-  font-variation-settings: 'WONK' 1;
-  margin-bottom: 0.4rem;
-}
-
-.howto-name {
-  font-family: var(--display);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 1.4rem;
-  color: var(--ink);
-  margin-bottom: 0.6rem;
-  line-height: 1.1;
-}
-
-.howto-desc {
-  font-family: var(--body);
-  font-size: 0.98rem;
-  color: var(--ink-soft);
-  line-height: 1.5;
-}
-
-.howto-desc a {
-  color: var(--ink);
-  text-decoration: none;
-  border-bottom: 1px dotted var(--ink-faint);
-  transition: color 0.2s, border-bottom-color 0.2s;
-}
-
-.howto-desc a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-
-/* ─────────────────── PASSES (Beetle / Wasp / Mantis) ─────────────────── */
-
-.passes {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
-  margin: 1.75rem 0;
-  max-width: var(--col);
-}
-
-@media (min-width: 900px) {
-  .passes { grid-template-columns: repeat(3, 1fr); gap: 1.5rem; max-width: none; }
-}
-
-.pass {
-  background: var(--paper-warm);
-  border: var(--rule);
-  border-left: 3px solid var(--leaf);
-  padding: 1.25rem 1.4rem 1.4rem;
-  display: flex;
-  flex-direction: column;
-}
-
-.pass-tag {
-  font-family: var(--mono);
-  font-size: 0.65rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  margin-bottom: 0.35rem;
-}
-
-.pass-name {
-  font-family: var(--display);
-  font-style: italic;
-  font-weight: 400;
-  font-size: 1.5rem;
-  color: var(--ink);
-  margin-bottom: 0.6rem;
-  line-height: 1.05;
-}
-
-.pass-desc {
-  font-family: var(--body);
-  font-size: 0.95rem;
-  color: var(--ink-soft);
-  line-height: 1.5;
-}
-
-/* ─────────────────── REVIEW BLOCKQUOTE ─────────────────── */
-
-.observation {
-  background: var(--paper-warm);
-  border-left: 3px solid var(--leaf);
-  padding: 1.75rem 2rem;
-  font-family: var(--display);
-  font-style: italic;
-  font-size: 1.15rem;
-  color: var(--ink);
-  line-height: 1.45;
-  position: relative;
-  max-width: var(--col);
-}
-
-.observation::before {
-  content: '“';
-  font-family: var(--display);
-  font-size: 4rem;
-  position: absolute;
-  top: -0.3rem;
-  left: 0.6rem;
-  color: var(--leaf-soft);
-  line-height: 1;
-  font-style: normal;
-}
-
-.observation footer {
-  display: block;
-  margin-top: 1rem;
-  font-family: var(--mono);
-  font-style: normal;
-  font-size: 0.7rem;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-
-/* ─────────────────── INSTALL TERMINAL ─────────────────── */
-
-.terminal {
-  background: var(--ink);
-  color: var(--paper);
-  font-family: var(--mono);
-  font-size: 0.95rem;
-  padding: 1.5rem 1.75rem;
-  line-height: 1.7;
-  border: var(--rule-bold);
-  box-shadow: 0.5rem 0.5rem 0 var(--paper-shadow);
-  max-width: var(--col);
-  position: relative;
-  /* Always scroll the terminal internally on overflow rather than letting
-     long install commands push the box past the viewport. Was previously
-     gated behind ≤600px, so widths in the 600–900px tablet range had
-     visible right-edge overflow. */
-  overflow-x: auto;
-}
-
-/* Right-edge scroll affordance: fade the last ~2.5rem of the box to the
-   terminal's dark background. Signals "more content this way" when the
-   user can scroll, and is harmlessly invisible when content already fits
-   (the fade target IS the bg). Sits inside the border (top/right/bottom
-   inset by 1px) and ignores clicks/scroll-touch. */
-.terminal::after {
-  content: '';
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  bottom: 1px;
-  width: 2.5rem;
-  pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--ink) 75%);
-}
-
-.terminal::before {
-  content: '~/your-repo';
-  position: absolute;
-  top: -0.7rem;
-  left: 1rem;
-  background: var(--paper);
-  color: var(--ink-soft);
-  font-size: 0.65rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  padding: 0 0.5rem;
-  border: var(--rule);
-}
-
-.terminal .cmd::before { content: '$ '; color: var(--citrus); }
-.terminal .comment { color: var(--leaf-soft); font-style: italic; }
-.terminal .out { color: var(--ink-faint); }
-.terminal .path { color: var(--leaf-soft); }
-.terminal .num  { color: var(--citrus); font-weight: 600; }
-
-/* ─────────────────── COLOPHON / FOOTER ─────────────────── */
-
-.colophon {
-  margin-top: 6rem;
-  padding-top: 1.25rem;
-  border-top: var(--rule);
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-
-.colophon a { color: var(--ink-soft); text-decoration: none; border-bottom: 1px dotted var(--ink-faint); }
-.colophon a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-.colophon .credit {
-  font-family: var(--display);
-  font-style: italic;
-  text-transform: none;
-  letter-spacing: 0.02em;
-  font-size: 0.78rem;
-  color: var(--ink-soft);
-}
-.colophon .credit a { font-weight: 500; }
-
-/* Page-load reveal */
-@keyframes appear {
-  from { opacity: 0; transform: translateY(0.8rem); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-.appear     { animation: appear 0.7s 0.0s both ease-out; }
-.appear-1   { animation: appear 0.7s 0.15s both ease-out; }
-.appear-2   { animation: appear 0.7s 0.3s both ease-out; }
-.appear-3   { animation: appear 0.7s 0.45s both ease-out; }
-.appear-4   { animation: appear 0.7s 0.6s both ease-out; }
-
-@media (prefers-reduced-motion: reduce) {
-  .bug-pin { animation: none; rotate: -12deg; scale: 1; translate: 0 0; }
-  [class^='appear'] { animation: none; }
-}
-
-/* ─────────────────── MOBILE / NARROW VIEWPORTS ───────────────────
-   The desktop layout assumes a generous left margin column for the
-   plate / marginalia and ample horizontal padding. Below 600px the
-   page condenses to a single readable column with smaller type and
-   a stacked footer. Tested down to 375px (iPhone SE). */
-
-@media (max-width: 600px) {
-  /* Page: cut horizontal padding so the column actually has room. */
-  .page { padding: 2rem 1.25rem 4rem; }
-
-  /* Folio bar: stack so neither end gets clamped mid-word. */
-  .folio {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
-    margin-bottom: 2.5rem;
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .antenna { transform-box: fill-box; transform-origin: 0 100%; }
+  .insect:hover .antenna { animation: notice 0.9s ease-in-out; }
+  @keyframes notice {
+    20%, 60% { rotate: -7deg; }
+    40%, 80% { rotate: 5deg; }
   }
-
-  /* Hero: order the plate strip ABOVE the title block, both full-width.
-     Trimmed bug + plate label become a small horizontal masthead instead
-     of a left margin. */
-  .plate {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-  }
-  .plate-number { font-size: 1.6rem; margin: 0; }
-  .plate-label  { display: inline; }
-  .bug-pin      { font-size: 3rem; margin: 0; }
-
-  /* Title scales with viewport width instead of jumping to a 3.5rem floor. */
-  .title    { font-size: clamp(2.5rem, 13vw, 5rem); letter-spacing: -0.04em; }
-  .subtitle { font-size: 1.15rem; margin-top: 1rem; }
-  .binomial { font-size: 0.9rem; }
-
-  /* Install pill stays inside the column even with long-ish commands. */
-  .install-box {
-    margin-top: 2rem;
-    padding: 0.85rem 1.1rem;
-    font-size: 0.95rem;
-    max-width: 100%;
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-
-  /* App-install CTA on mobile: still bold and tappable, just smaller pad. */
-  .cta-stack { margin-top: 1.5rem; gap: 0.6rem; }
-  .cta-primary {
-    font-size: 1.1rem;
-    padding: 0.85rem 1.25rem;
-    box-shadow: 0.35rem 0.35rem 0 var(--paper-shadow);
-  }
-  .cta-primary:hover {
-    box-shadow: 0.5rem 0.5rem 0 var(--paper-shadow);
-  }
-  .cta-fineprint { font-size: 0.88rem; }
-
-  /* Action row wraps cleanly instead of leaving · separators dangling. */
-  .actions {
-    flex-wrap: wrap;
-    gap: 0.5rem 0.85rem;
-    font-size: 0.95rem;
-    margin-top: 1.25rem;
-  }
-
-  /* Section heads stay readable but smaller. The numeral becomes a tighter
-     badge above the title — `§ I — Habitat & Habit` shouldn't try to
-     occupy a full line of the 16rem desktop column on mobile, where it
-     just looks like a header that's heavier than the title. */
-  .section-head { gap: 0.35rem; padding-bottom: 0.6rem; margin-bottom: 1.5rem; }
-  .section-num { font-size: 0.6rem; }
-  .section-title { font-size: 1.85rem; }
-
-  /* Specimens already stack at 900px; just shrink padding. */
-  .specimen { padding: 1.25rem; }
-
-  /* Observation block: less inner padding, smaller quote mark, easier read. */
-  .observation { padding: 1.25rem 1.4rem; font-size: 1.05rem; }
-  .observation::before { font-size: 3rem; top: -0.1rem; }
-
-  /* Terminal block: scroll horizontally instead of forcing line breaks
-     that make the install commands unreadable. */
-  .terminal { padding: 1.25rem 1.25rem; font-size: 0.85rem; overflow-x: auto; }
-  .terminal::before { font-size: 0.6rem; left: 0.75rem; }
-
-  /* Footer: stack the three credits vertically with even spacing. */
-  .colophon {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.6rem;
-    margin-top: 4rem;
-  }
-}
-
-/* Extra-tight viewport (≤375px iPhone SE): just tighten what stops fitting. */
-@media (max-width: 380px) {
-  .page { padding: 1.5rem 1rem 3rem; }
-  .title { font-size: clamp(2.2rem, 13vw, 4rem); }
-  .install-box { font-size: 0.88rem; padding: 0.75rem 0.9rem; }
-}
-
-
-/* ─────────────────── DOCUMENT PAGES (privacy / terms / pricing) ─────────────────── */
-
-/* A single centred reading column — the monograph, not the field plate. */
-.doc { max-width: 46rem; margin: 0 auto; }
-
-.doc-head { margin-bottom: 3rem; }
-.doc-eyebrow {
-  display: block;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--leaf);
-  margin-bottom: 0.9rem;
-}
-.doc-title {
-  font-family: var(--display);
-  font-weight: 380;
-  font-size: clamp(2.2rem, 6vw, 3.4rem);
-  line-height: 1.05;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  margin-bottom: 1rem;
-}
-.doc-title em { font-style: italic; color: var(--leaf); }
-.doc-lede {
-  font-family: var(--body);
-  font-size: 1.18rem;
-  line-height: 1.5;
-  color: var(--ink-soft);
-  max-width: 38rem;
-}
-
-/* DRAFT / status banner — honest about what is and isn't legal copy. */
-.doc-status {
-  display: block;
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  line-height: 1.55;
-  color: var(--ink-soft);
-  background: var(--paper-warm);
-  border: var(--rule);
-  border-left: 3px solid var(--citrus);
-  padding: 0.85rem 1.1rem;
-  margin: 2rem 0;
-}
-.doc-status strong { color: var(--ink); font-weight: 600; }
-
-.doc-body { font-family: var(--body); }
-.doc-body h2 {
-  font-family: var(--display);
-  font-weight: 400;
-  font-size: 1.55rem;
-  color: var(--ink);
-  margin: 2.6rem 0 0.9rem;
-  padding-top: 1.6rem;
-  border-top: var(--rule);
-}
-.doc-body h2:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
-.doc-body h3 {
-  font-family: var(--display);
-  font-weight: 500;
-  font-size: 1.12rem;
-  color: var(--ink);
-  margin: 1.8rem 0 0.6rem;
-}
-.doc-body p { font-size: 1.04rem; line-height: 1.62; color: var(--ink); margin-bottom: 1.05em; }
-.doc-body ul, .doc-body ol { margin: 0 0 1.2em 1.3em; }
-.doc-body li { font-size: 1.04rem; line-height: 1.55; color: var(--ink); margin-bottom: 0.45em; }
-.doc-body strong { font-weight: 600; }
-.doc-body a { color: var(--moss); text-decoration: none; border-bottom: 1px solid var(--leaf-soft); }
-.doc-body a:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-.doc-body code {
-  font-family: var(--mono);
-  font-size: 0.86em;
-  background: var(--paper-warm);
-  border: 1px solid var(--paper-shadow);
-  border-radius: 3px;
-  padding: 0.05em 0.35em;
-}
-.doc-body em.binomial { display: block; font-style: italic; color: var(--ink-faint); margin-top: 0.3rem; }
-
-/* Code blocks — the JSON examples + recipe snippets in the docs entries.
-   The doc pages carried no `pre` style, so a bare <pre><code> fell through to
-   the inline-code pill (background + border) and let long lines spill past the
-   reading column. Give the block its own field-note frame and scroll long
-   lines internally; reset the inner <code> so it isn't re-pilled. */
-.doc-body pre {
-  font-family: var(--mono);
-  font-size: 0.82rem;
-  line-height: 1.6;
-  color: var(--ink);
-  background: var(--paper-warm);
-  border: var(--rule);
-  border-left: 3px solid var(--leaf-soft);
-  padding: 1rem 1.15rem;
-  margin: 1.2rem 0 1.7rem;
-  overflow-x: auto;
-}
-.doc-body pre code {
-  font-family: inherit;
-  font-size: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  white-space: pre;
-}
-
-/* Tables — sub-processors, retention, pricing rows. */
-.doc-table { width: 100%; border-collapse: collapse; margin: 1.4rem 0 1.8rem; font-size: 0.96rem; }
-.doc-table th, .doc-table td {
-  text-align: left;
-  vertical-align: top;
-  padding: 0.6rem 0.8rem;
-  border-bottom: var(--rule);
-  line-height: 1.45;
-}
-.doc-table th {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  border-bottom: var(--rule-bold);
-}
-.doc-table code { background: transparent; border: 0; padding: 0; }
-
-/* Pricing tiers — field-guide specimen cards. */
-.tiers { display: grid; grid-template-columns: 1fr; gap: 1px; background: var(--ink-faint); border: var(--rule); margin: 2rem 0; }
-@media (min-width: 760px) { .tiers { grid-template-columns: repeat(3, 1fr); } }
-.tier { background: var(--paper); padding: 1.6rem 1.4rem; display: flex; flex-direction: column; }
-.tier.feature { background: var(--paper-warm); }
-.tier-name {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--leaf);
-  margin-bottom: 0.7rem;
-}
-.tier-price { font-family: var(--display); font-weight: 420; font-size: 2rem; color: var(--ink); line-height: 1; }
-.tier-price small { font-family: var(--mono); font-size: 0.78rem; font-weight: 400; color: var(--ink-soft); letter-spacing: 0.02em; }
-.tier-includes { font-family: var(--body); font-size: 0.98rem; line-height: 1.5; color: var(--ink-soft); margin-top: 0.8rem; }
-
-.doc-back {
-  display: inline-block;
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-  text-decoration: none;
-  border-bottom: 1px dotted var(--ink-faint);
-  margin-bottom: 3rem;
-}
-.doc-back:hover { color: var(--citrus); border-bottom-color: var(--citrus); }
-
-@media (max-width: 600px) {
-  .doc-body h2 { font-size: 1.35rem; }
-  .doc-table { font-size: 0.88rem; }
-  .doc-table th, .doc-table td { padding: 0.5rem 0.55rem; }
-  .doc-body pre { font-size: 0.74rem; padding: 0.85rem 0.95rem; }
 }

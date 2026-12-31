@@ -13,20 +13,22 @@ PR's CI run, so this file is always coherent with current `main`.
 ---
 
 
-## 2026-12
+## 2026-12 (12 decisions)
 
-- **2026-12-24** — Update Next.js to 16.4.6 in the site *(promote/next-security)* — [decisions-branches/promote__next-security.md](decisions-branches/promote__next-security.md)
+- **2026-12-25** — A look also shows what the landing branch changed, a fetch touches only origin's copies, and a clone that can't tell asks GitHub *(fix/refused-answer-reasons)* — [decisions-branches/fix__refused-answer-reasons.md](decisions-branches/fix__refused-answer-reasons.md)
+- *... 10 more decisions ...*
+- **2026-12-23** — One script is the full check, and the job named ci runs it *(ci/check-script)* — [decisions-branches/ci__check-script.md](decisions-branches/ci__check-script.md)
 
-## 2026-09 (3 decisions)
+## 2026-09 (18 decisions)
 
-- **2026-09-15** — logmind-self-update.yml notifies on failure (#333) *(fix/333-self-update-failure-notice)* — [decisions-branches/fix__333-self-update-failure-notice.md](decisions-branches/fix__333-self-update-failure-notice.md)
-- *... 1 more decision ...*
-- **2026-09-15** — Fix #284: logmind-self-update hands setup-logmind a v-prefixed exact tag, guards an empty LATEST, drops the flag cobra rejects *(fix/284-logmind-self-update)* — [decisions-branches/fix__284-logmind-self-update.md](decisions-branches/fix__284-logmind-self-update.md)
+- **2026-09-15** — Review passes resolve to dispatched roles from the agent roster; the tier config becomes the deprecated fallback (#268) *(feat/268-roster-reader)* — [decisions-branches/feat__268-roster-reader.md](decisions-branches/feat__268-roster-reader.md)
+- *... 16 more decisions ...*
+- **2026-09-15** — Sync dev with main (22 commits): dev's content is the truth, plus main's dependency bumps including vitest 5 *(sync/main-into-dev-2026-09-15)* — [decisions-branches/sync__main-into-dev-2026-09-15.md](decisions-branches/sync__main-into-dev-2026-09-15.md)
 
-## 2026-08 (23 decisions)
+## 2026-08 (27 decisions)
 
-- **2026-08-24** — Fix #296 critical: bare `clud-bug init` re-run preserves the already-installed hook-trigger surface *(fix/276-pre-push-surface)* — [decisions-branches/fix__276-pre-push-surface.md](decisions-branches/fix__276-pre-push-surface.md)
-- *... 21 more decisions ...*
+- **2026-08-24** — CI-only failure root cause: init --commit never checked git commit exit status, and the e2e test fixture had no repo-local git identity *(319-declaration-matrix)* — [decisions-branches/319-declaration-matrix.md](decisions-branches/319-declaration-matrix.md)
+- *... 25 more decisions ...*
 - **2026-08-01** — File three Wave 0 admin findings (pre-push gap, spec-version drift, stale SPEC citations) and warn agents to read issue threads not bodies *(wave0-admin-issues)* — [decisions-branches/wave0-admin-issues.md](decisions-branches/wave0-admin-issues.md)
 
 ## 2026-07 (40 decisions)
