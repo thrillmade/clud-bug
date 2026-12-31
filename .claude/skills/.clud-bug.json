@@ -1,4 +1,12 @@
 {
   "lands": "dev",
-  "risky": {}
+  "since": "6786fae61d7b9e057234abe25c9d0bc35139949d",
+  "risky": {
+    "src": "a change to the checks",
+    "bin": "a change to the checks",
+    "test": "a change to the checks",
+    "scripts": "a change to the checks",
+    "vitest.config.ts": "a change to the checks",
+    "package.json": "a package release, or a change to how the checks run"
+  }
 }
