@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { hooksSetUp, machine } from './lock.js';
 import { fetch, filesIn, git, gitOut, SETTINGS_PATH, switchedOn, topLevel } from './repo.js';
 
 /** The commits on each landing branch since it switched on that changed files and have no record. */
@@ -68,7 +69,7 @@ function oldParts(repo: string): string[] {
   return found;
 }
 
-export function init(argv: string[]): void {
+export function init(argv: string[], on = machine()): void {
   const { values } = parseArgs({ args: argv, options: { lands: { type: 'string' } } });
   const repo = topLevel();
   const path = join(repo, SETTINGS_PATH);
@@ -103,4 +104,8 @@ export function init(argv: string[]): void {
   const dropped = Object.keys(old).filter((k) => !(k in settings));
   if (dropped.length) console.log(`Dropped from the old file: ${dropped.join(', ')}`);
   if (left.length) console.log(`Left by an older clud-bug, and not deleted:\n${left.map((l) => `- ${l}`).join('\n')}`);
+  if (!hooksSetUp(on)) {
+    const how = on.dir ? 'Run: clud-bug lock' : 'See https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks';
+    console.log(`The 2 hooks aren't set up on this computer. ${how}`);
+  }
 }

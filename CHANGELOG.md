@@ -4,6 +4,13 @@ All notable changes to clud-bug. Format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- `clud-bug lock` sets up the 2 hooks in Claude Code's managed settings, where only an admin can remove them. It asks `sudo` for your password, on macOS, Linux, and WSL. See [Hooks](docs/review-record.md#hooks).
+- `clud-bug init` names it when the hooks aren't set up.
+
+If you pasted the hooks for 2.0.0: update, run `clud-bug lock`, then take the pasted copy out of `~/.claude/settings.json`.
+
 ## [2.0.0] — 2026-12-30
 
 clud-bug is now a small tool that runs on your machine, inside Claude Code. It checks that work landing on a shared branch was reviewed by an agent that didn't build it. It has 4 commands: `review`, `land`, `check`, and `init`. See [the review record](docs/review-record.md).

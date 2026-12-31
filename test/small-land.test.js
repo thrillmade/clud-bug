@@ -1735,7 +1735,7 @@ describe('records', () => {
     const w = world();
     change(w);
     review(w, 'HEAD');
-    refuses(w, "(no answer yet; if it did answer, the hooks aren't set up: https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks)");
+    refuses(w, "(no answer yet; if it did answer, the hooks aren't set up (clud-bug lock): https://github.com/thrillmade/clud-bug/blob/main/docs/review-record.md#hooks)");
   });
 });
 

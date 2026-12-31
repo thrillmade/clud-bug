@@ -17,7 +17,7 @@ clud-bug writes the brief for the reviewer, saves the reviewer's answer itself, 
 
 A second look at a fix keeps the same names.
 
-## The 4 commands
+## The 5 commands
 
 | Command | What it does |
 |---|---|
@@ -25,10 +25,11 @@ A second look at a fix keeps the same names.
 | `clud-bug land <pull request or branch>` | Checks the record, then merges. |
 | `clud-bug check` | Lists the commits that landed with no record. |
 | `clud-bug init [--lands <branch>]` | Writes the settings file, `.claude/skills/.clud-bug.json`. |
+| `clud-bug lock` | Sets up the 2 hooks where only an admin can remove them. |
 
 ## The 2 hooks
 
-You add both to `~/.claude/settings.json` yourself. [Copy them from here](docs/review-record.md#hooks).
+`clud-bug lock` sets up both, once for every project. [The review record](docs/review-record.md#hooks) has what it writes, its limits, and how to paste them instead.
 
 - **When an agent finishes**, clud-bug saves the reviewer's answer.
 - **Before a merge or a push**, clud-bug refuses one that would skip `clud-bug land`.
@@ -45,7 +46,14 @@ The `reviewer` agent is a file that tells Claude Code how to review, and clud-bu
    npm install -g clud-bug
    ```
 
-2. Add the [2 hooks](docs/review-record.md#hooks).
+2. Set up the [2 hooks](docs/review-record.md#hooks). Run this in your own terminal, on macOS, Linux, or WSL. It asks for your admin password:
+
+   ```bash
+   clud-bug lock
+   ```
+
+   Without that password, or on Windows, [see the other way](docs/review-record.md#without-the-admin-password-or-on-windows).
+
 3. Switch a repository on. Run this on a new branch, then open a pull request into `dev`:
 
    ```bash
@@ -81,7 +89,7 @@ From then on, every change takes the same path: branch, pull request, review, la
 - It doesn't review anything itself. The `reviewer` agent does, by its own instructions.
 - It never merges into `main` or `master`.
 - It doesn't land work without a pull request.
-- It doesn't install its own hooks.
+- It doesn't set up its hooks until you run `clud-bug lock` or paste them.
 - It doesn't push its records. They are git notes and stay on your machine unless you push them.
 
 The hosted version of clud-bug is parked.
