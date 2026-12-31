@@ -547,9 +547,13 @@ describe('the hook', () => {
 });
 
 describe('a branch named with no colon', () => {
+  // In a dry run with a push option, git is still writing when the other side has hung up, and is sometimes
+  // killed before it answers. Here the other side listens to the end.
+  const LISTENS = '--receive-pack=listen() { git-receive-pack "$@"; cat >/dev/null; }; listen';
   /** Whether git itself, asked without moving anything, would send `args` to dev. */
   const really = (w, args) => {
-    const r = spawnSync('git', ['-C', w.repo, 'push', '--dry-run', '--porcelain', ...args.split(' ')], { encoding: 'utf8', env: w.env });
+    const r = spawnSync('git', ['-C', w.repo, 'push', '--dry-run', '--porcelain', LISTENS, ...args.split(' ')], { encoding: 'utf8', env: w.env });
+    expect(r.signal, `git push ${args}`).toBeNull();
     return /:refs\/heads\/dev\t/.test(r.stdout);
   };
   const asks = (w, args) => {
