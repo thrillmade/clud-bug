@@ -81,12 +81,9 @@ find_actionlint() {
   rm -f "$actionlint" && tar -xzf "$dir/$tarball" -C "$dir" actionlint
 }
 
-# Our own workflows. The others are installed by logmind and linted there.
+# With no file named, it reads every workflow here.
 lint_workflows() {
-  find_actionlint && "$actionlint" \
-    .github/workflows/ci.yml \
-    .github/workflows/npm-publish.yml \
-    .github/workflows/dependabot-auto-merge.yml
+  find_actionlint && "$actionlint"
 }
 
 check version node scripts/check-version.mjs

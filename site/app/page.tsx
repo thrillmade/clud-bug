@@ -134,10 +134,16 @@ export default function Home() {
         <div className="note">
           <h2>Install</h2>
           <p>clud-bug runs on your machine, inside Claude Code. It never calls a model itself.</p>
+          <p>
+            <code>clud-bug lock</code> sets up its 2 hooks where your own settings can&rsquo;t turn them off.
+          </p>
         </div>
         <div>
           <pre className="command">
             <kbd>npm install -g clud-bug</kbd>
+          </pre>
+          <pre className="command">
+            <kbd>clud-bug lock</kbd>
           </pre>
           <h3>You need</h3>
           <ul>
